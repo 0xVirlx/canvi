@@ -13,6 +13,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"embed"
 	"encoding/hex"
@@ -25,11 +26,13 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"os/signal"
 	"path"
 	"reflect"
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 	"unicode"
 )
@@ -52,11 +55,16 @@ var build = func() string {
 
 var rank = map[string]int{"view": 1, "comment": 2, "interact": 3, "edit": 4, "owner": 5}
 
+// defaultIDHeader is what `tailscale serve` sets, and so the identity when
+// nothing else is said.
+const defaultIDHeader = "Tailscale-User-Login"
+
 type Server struct {
-	st   *Store
-	url  string // public base URL, e.g. https://canvi.example.ts.net
-	addr string // the loopback address it listens on
-	dev  string // fixed identity for local development and tests
+	st       *Store
+	url      string // public base URL, e.g. https://canvi.example.ts.net
+	addr     string // the loopback address it listens on
+	dev      string // fixed identity for local development and tests
+	idHeader string // the header a reverse proxy sets with the login, if not Tailscale's
 }
 
 type ctx struct {
@@ -77,6 +85,15 @@ func role(m *Meta, login string) int {
 	return r
 }
 
+// identityHeader is the one a proxy in front sets with the login of whoever
+// made the request.
+func (sv *Server) identityHeader() string {
+	if sv.idHeader != "" {
+		return sv.idHeader
+	}
+	return defaultIDHeader
+}
+
 func (sv *Server) who(r *http.Request) string {
 	if sv.dev != "" {
 		if u := r.Header.Get("X-Dev-User"); u != "" {
@@ -84,7 +101,7 @@ func (sv *Server) who(r *http.Request) string {
 		}
 		return sv.dev
 	}
-	return r.Header.Get("Tailscale-User-Login")
+	return r.Header.Get(sv.identityHeader())
 }
 
 func fail(w http.ResponseWriter, code int, msg string, extra ...any) {
@@ -944,19 +961,52 @@ func (sv *Server) seedTypes() error {
 	return nil
 }
 
-func serve(dir, addr, url, dev string) error {
+// serve listens. Identity is a header, so whoever can reach the port can claim
+// any login: by default that is this machine only, behind `tailscale serve`.
+// trustProxy says a reverse proxy on a network only it is on does that job.
+func serve(dir, addr, url, dev string, trustProxy bool, idHeader string) error {
 	host, _, err := net.SplitHostPort(addr)
-	if ip := net.ParseIP(host); err != nil || ip == nil || !ip.IsLoopback() {
+	ip := net.ParseIP(host)
+	loopback := err == nil && ip != nil && ip.IsLoopback()
+	if !loopback && !trustProxy {
 		return fmt.Errorf("listen on a loopback address and put `tailscale serve` in front: identity comes from its headers")
 	}
 	st, err := Open(dir)
 	if err != nil {
 		return err
 	}
-	sv := &Server{st: st, url: strings.TrimRight(url, "/"), addr: addr, dev: dev}
+	sv := &Server{st: st, url: strings.TrimRight(url, "/"), addr: addr, dev: dev, idHeader: idHeader}
+	if !loopback {
+		fmt.Fprintf(os.Stderr, "canvi: --trust-proxy: %s is reachable off this machine, and the %s header decides who you are\n", addr, sv.identityHeader())
+	}
 	if err := sv.seedTypes(); err != nil {
 		return err
 	}
 	fmt.Fprintf(os.Stderr, "canvi: serving %s on %s (data in %s)\n", sv.url, addr, dir)
-	return (&http.Server{Addr: addr, Handler: sv.Handler(), ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute}).ListenAndServe()
+	srv := &http.Server{Addr: addr, Handler: sv.Handler(), ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute}
+	// A container stops its process with SIGTERM, and every stream open on it
+	// would otherwise hold the stop until the runtime gave up and killed it.
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	failed := make(chan error, 1)
+	go func() { failed <- srv.ListenAndServe() }()
+	select {
+	case err := <-failed:
+		st.Close()
+		if errors.Is(err, http.ErrServerClosed) {
+			return nil
+		}
+		return err
+	case <-ctx.Done():
+	}
+	stop() // a second signal now ends the process at once
+	fmt.Fprintln(os.Stderr, "canvi: stopping")
+	st.Close() // ends open /api/events streams, so the handlers below can finish
+	sctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	err = srv.Shutdown(sctx)
+	if err == nil {
+		fmt.Fprintln(os.Stderr, "canvi: stopped")
+	}
+	return err
 }

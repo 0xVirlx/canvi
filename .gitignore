@@ -2,3 +2,7 @@
 canvi/canvi
 # notes and downloads kept beside the checkout
 /research/
+# a data folder someone ran the container beside (it holds the store's key)
+deploy/data/
+# agent notes kept beside the checkout
+.hermes.md

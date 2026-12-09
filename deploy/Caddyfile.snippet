@@ -1,0 +1,21 @@
+# Add inside the site block that answers for *.example.com and example.com.
+# Caddy is on the "caddy" network, so it reaches the container by name and
+# never through a published port.
+
+	@canvi host canvi.example.com
+	handle @canvi {
+		# The LAN and the tailnet, and nothing else: an identity header is
+		# the whole of who you are, so the way in must be private.
+		@allowed remote_ip private_ranges 100.64.0.0/10
+		handle @allowed {
+			reverse_proxy http://canvi:7070 {
+				flush_interval -1 # /api/events is a stream that must not buffer
+				header_up Host {host}
+				header_up Remote-User you@example.com
+				header_up X-Real-IP {remote_host}
+				header_up X-Forwarded-For {remote_host}
+				header_up X-Forwarded-Proto {scheme}
+			}
+		}
+		respond "Forbidden" 403
+	}

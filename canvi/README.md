@@ -116,7 +116,9 @@ the agent reads comments with `canvi comment ls`.
   loopback and takes the login from the `Tailscale-User-Login` header that
   `tailscale serve` sets. There are no passwords, cookies or API keys to leak.
   It refuses to start on any other address, and refuses requests under any
-  host name but its own.
+  host name but its own. `--trust-proxy`, with `--identity-header NAME`, lets a
+  reverse proxy in front set that header instead and widens the address; then
+  whoever can reach the port is whoever the proxy says they are.
 - **Private by default.** An artifact nobody shared with you answers 404, in
   the API, in the event stream and at its content address. Withdrawing access
   takes effect on the next request: a content link is not a key.

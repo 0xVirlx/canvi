@@ -1,0 +1,13 @@
+# What the image does not need. Everything else under canvi/ is compiled in:
+# web/, types/ and skills/ are embedded with //go:embed, so they stay.
+.git
+.github
+canvi/canvi
+canvi/test
+deploy
+install.sh
+deploy.sh
+README.md
+canvi/README.md
+/research/
+.hermes.md

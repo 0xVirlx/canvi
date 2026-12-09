@@ -47,7 +47,10 @@ var (
 	errConflict = errors.New("conflict")
 	errInvalid  = errors.New("invalid")
 	segRe       = regexp.MustCompile(`^[A-Za-z0-9_~:@+-][A-Za-z0-9_.~:@+ -]{0,199}$`)
-	nameRe      = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.:@-]{0,127}$`) // a host or thread name: never an option, never two words
+	// A host or thread name: never an option, never two words, never a path.
+	// A delegated T3 thread carries its parents' ids percent-encoded in one
+	// name, so "%" is allowed and a name may run to 256 characters.
+	nameRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.:@%-]{0,255}$`)
 )
 
 type File struct {
@@ -150,6 +153,24 @@ func Open(dir string) (*Store, error) {
 	return s, err
 }
 
+// Close ends every open stream and the log. A reader still waiting on /api/events
+// sees its channel closed and returns, so a shutdown does not wait for a stream
+// that would otherwise run until its own reader left. It is safe to call twice.
+func (s *Store) Close() error {
+	s.subMu.Lock()
+	for ch := range s.subs {
+		delete(s.subs, ch)
+		close(ch)
+	}
+	log := s.log
+	s.log = nil
+	s.subMu.Unlock()
+	if log != nil {
+		return log.Close()
+	}
+	return nil
+}
+
 // ---- helpers
 
 func readJSON(p string, v any) error {
@@ -226,6 +247,61 @@ func (s *Store) PutBlob(r io.Reader) (File, error) {
 }
 
 func (s *Store) BlobPath(hash string) string { return filepath.Join(s.dir, "blobs", hash) }
+
+// GC removes the blobs no version names. It reads every version first and
+// deletes nothing if any of them cannot be read: a half-read store would look
+// like a folder full of orphans. A blob newer than minAge is kept, because an
+// upload in progress is not named by a version yet; minAge 0 sweeps everything
+// unreferenced, which is only safe while nothing is uploading. With dryRun it
+// says what it would do.
+func GC(dir string, dryRun bool, minAge time.Duration) (removed int, bytes int64, err error) {
+	vs, err := filepath.Glob(filepath.Join(dir, "a", "*", "v", "*.json"))
+	if err != nil {
+		return 0, 0, err
+	}
+	keep := map[string]bool{}
+	for _, p := range vs {
+		b, err := os.ReadFile(p)
+		if errors.Is(err, os.ErrNotExist) {
+			continue // removed under us: its artifacts are gone too
+		} else if err != nil {
+			return 0, 0, err
+		}
+		var v Version
+		if err := json.Unmarshal(b, &v); err != nil {
+			return 0, 0, fmt.Errorf("gc: %s: %w", p, err)
+		}
+		for _, f := range v.Files {
+			keep[f.Hash] = true
+		}
+	}
+	ents, err := os.ReadDir(filepath.Join(dir, "blobs"))
+	if errors.Is(err, os.ErrNotExist) {
+		return 0, 0, nil
+	} else if err != nil {
+		return 0, 0, err
+	}
+	cutoff := time.Now().Add(-minAge)
+	for _, e := range ents {
+		if e.IsDir() || keep[e.Name()] {
+			continue
+		}
+		st, err := e.Info()
+		if err != nil {
+			return removed, bytes, err
+		}
+		if minAge > 0 && st.ModTime().After(cutoff) {
+			continue
+		}
+		removed, bytes = removed+1, bytes+st.Size()
+		if !dryRun {
+			if err := os.Remove(filepath.Join(dir, "blobs", e.Name())); err != nil {
+				return removed, bytes, err
+			}
+		}
+	}
+	return removed, bytes, nil
+}
 
 // ---- artifacts, versions, refs
 
@@ -542,8 +618,10 @@ func (s *Store) emit(e Event) {
 	e.Seq, e.Time = len(s.evs)+1, time.Now().UTC()
 	s.evs = append(s.evs, e)
 	delete(s.text, e.A)
-	if b, err := json.Marshal(e); err == nil {
-		s.log.Write(append(b, '\n'))
+	if s.log != nil { // nil once Close ran: a change still on its way is kept in memory, not on disk
+		if b, err := json.Marshal(e); err == nil {
+			s.log.Write(append(b, '\n'))
+		}
 	}
 	s.cast(e)
 }

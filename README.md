@@ -7,10 +7,51 @@
 > authors, Sybil Solutions. Everything good here is theirs; this fork only adds
 > the changes described below.
 >
-> This fork exists to run Canvi in a homelab: self-hosted with Docker behind a
-> private LAN/Tailscale reverse proxy (Caddy) instead of `tailscale serve`. For
-> the canonical project, up-to-date releases and the authoritative docs, go to
-> [sybil-solutions/canvi](https://github.com/sybil-solutions/canvi).
+> This fork adds an opt-in way to run Canvi as a container behind a reverse
+> proxy you already have (such as Caddy) instead of `tailscale serve`, plus
+> storage maintenance, agent-delivery and thread-ID changes, and CI. Every
+> default is unchanged. For the canonical project, up-to-date releases and the
+> authoritative docs, go to
+> [sybil-solutions/canvi](https://github.com/sybil-solutions/canvi). How the
+> container deployment works is in [`deploy/README.md`](deploy/README.md).
+
+## Changes from upstream (`sybil-solutions/canvi`)
+
+Nothing here changes what Canvi does out of the box: with no new flag and no new
+environment variable, `serve`, `node`, publishing and delivery behave exactly as
+upstream does.
+
+- **Reverse proxy, opt-in.** `serve --trust-proxy [--identity-header NAME]`
+  widens the listening address to something other than loopback and takes the
+  login from `NAME` (default `Tailscale-User-Login`) instead of refusing to
+  start. Without `--trust-proxy`, `serve` still insists on a loopback address
+  and `tailscale serve`, and requests under any host but its own are still
+  refused with 421.
+- **Container lifecycle.** `SIGTERM` and `SIGINT` now stop the server
+  gracefully: open `/api/events` streams are ended, running handlers get ten
+  seconds to finish, the event log is closed, and `serve` exits 0 on a signal,
+  so `docker stop` does not report a failure. A second signal ends the process
+  at once.
+- **Storage maintenance.** `canvi gc [--data DIR] [--dry-run] [--min-age 1h]`
+  removes blobs no version names. It reads every version before deleting
+  anything and removes nothing at all if one of them cannot be read, and it
+  keeps blobs newer than `--min-age` so an upload in progress is never taken. It
+  can run while the server is up.
+- **Agent delivery and thread IDs.** `CANVI_THREAD_ID` takes precedence over
+  `T3CODE_THREAD_ID`, so a harness that already names its thread can pass it
+  through. Thread names may carry `%` and run to 256 characters, which is what a
+  delegated T3 thread's percent-encoded id needs. `canvi node --deliver-cmd
+  PATH` (or `CANVI_DELIVER_CMD`) delivers a comment through a command of your
+  own, run directly and never through a shell; the default stays `t3 thread send
+  <thread> -`.
+- **Deployment assets and CI.** A [Dockerfile](Dockerfile) and
+  [`deploy/`](deploy/) (compose file, Caddy snippet, guide) for running the
+  server in a container behind a reverse proxy, and
+  [`.github/workflows/ci.yml`](.github/workflows/ci.yml), which runs `go vet`,
+  `go test` and a `docker build` on every push to `main` and every pull request.
+- **Untouched, so `upstream/main` keeps merging cleanly.** `canvi/web/`,
+  `canvi/types/` and `.github/workflows/release.yml` are upstream's, byte for
+  byte, and none of the changes above are in them.
 
 A canvas for your tailnet. Agents publish pages, reports, design canvases,
 decks, documents, sheets and whiteboards with one command. People open the

@@ -1,0 +1,31 @@
+# Every change is checked before it is released: the Go code with vet and its
+# tests, and the Dockerfile with a build, since the container image is one of
+# the ways this fork is deployed and release.yml publishes the binaries.
+name: ci
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: canvi/go.mod
+      - name: Vet
+        run: cd canvi && go vet ./...
+      - name: Test
+        run: cd canvi && go test -v ./...
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the image
+        run: docker build -t canvi:ci .

@@ -38,10 +38,12 @@ const usage = `canvi: publish pages to the tailnet canvas, and work with them
   doc load <id> <collection> <file.json>            write many: {"docId": {...}, ...}
   comment ls|add|reply|resolve|send <id> [thread] [text] [--on "quoted text"]
   events [--a ID] [--since N]                       stream the event log as JSON lines
-  node                                              deliver "send to agent" to T3 threads here
+  node [--deliver-cmd PATH]                         deliver "send to agent" to T3 threads here
   skill [deploy]                                    print how an agent should use canvi, or set it up
   doctor                                            check this machine's wiring
+  gc [--data DIR] [--dry-run] [--min-age 1h]        remove blobs no version names
   serve [--data DIR] [--addr 127.0.0.1:7070] [--url URL] [--dev-user NAME]
+          [--trust-proxy] [--identity-header HEADER]
 
 The server address comes from CANVI_URL or ~/.config/canvi/url.`
 
@@ -89,7 +91,16 @@ func newClient() *client {
 		die("refusing %q: the server address must be https, or http on this machine", u)
 	}
 	host, _ := os.Hostname()
-	return &client{strings.TrimRight(u, "/"), map[string]string{"host": host, "thread": os.Getenv("T3CODE_THREAD_ID")}}
+	return &client{strings.TrimRight(u, "/"), map[string]string{"host": host, "thread": threadID()}}
+}
+
+// threadID is the T3 thread this command runs in, if any: what makes a comment
+// come back to the session that published.
+func threadID() string {
+	if t := os.Getenv("CANVI_THREAD_ID"); t != "" {
+		return t
+	}
+	return os.Getenv("T3CODE_THREAD_ID")
 }
 
 // do sends one request. out may be nil, *[]byte for raw bytes, or a JSON target.
@@ -136,7 +147,7 @@ func (c *client) do(method, path string, body io.Reader, out any, hdr ...string)
 
 // parse splits arguments into positionals and --flags. Flags may repeat.
 func parse(args []string) ([]string, map[string][]string) {
-	bools := map[string]bool{"force": true, "replace": true, "all": true, "yes": true, "types": true, "archived": true, "undo": true}
+	bools := map[string]bool{"force": true, "replace": true, "all": true, "yes": true, "types": true, "archived": true, "undo": true, "trust-proxy": true, "dry-run": true}
 	var pos []string
 	fl := map[string][]string{}
 	for i := 0; i < len(args); i++ {
@@ -199,7 +210,12 @@ func main() {
 			return d
 		}
 		addr := def("addr", "127.0.0.1:7070")
-		die("%v", serve(def("data", home(".local", "share", "canvi")), addr, def("url", "http://"+addr), first(fl, "dev-user")))
+		// Stopping is not a failure: a signal ends serve with no error, so
+		// `docker stop` leaves the container at exit code 0.
+		if err := serve(def("data", home(".local", "share", "canvi")), addr, def("url", "http://"+addr),
+			first(fl, "dev-user"), fl["trust-proxy"] != nil, first(fl, "identity-header")); err != nil {
+			die("%v", err)
+		}
 	case "skill":
 		name := "canvi" // how to use it; `canvi skill deploy` is how to set it up
 		if len(pos) > 0 && pos[0] == "deploy" {
@@ -309,9 +325,31 @@ func main() {
 		}
 		must(0, c.stream("/api/events?since="+since+"&a="+first(fl, "a"), func(raw []byte, _ Event) { fmt.Println(string(raw)) }))
 	case "node":
-		newClient().node()
+		deliver := first(fl, "deliver-cmd")
+		if deliver == "" {
+			deliver = os.Getenv("CANVI_DELIVER_CMD")
+		}
+		newClient().node(deliver)
 	case "doctor":
 		newClient().doctor()
+	case "gc":
+		dir := first(fl, "data")
+		if dir == "" {
+			dir = home(".local", "share", "canvi")
+		}
+		age := time.Hour
+		if v := first(fl, "min-age"); v != "" {
+			age = must(time.ParseDuration(v))
+		}
+		removed, size, err := GC(dir, fl["dry-run"] != nil, age)
+		if err != nil {
+			die("%v", err)
+		}
+		verb := "removed"
+		if fl["dry-run"] != nil {
+			verb = "would remove"
+		}
+		fmt.Printf("gc: %s %d blobs (%d bytes)\n", verb, removed, size)
 	default:
 		fmt.Println(usage)
 	}
@@ -657,10 +695,27 @@ func t3bin() string {
 	return newest
 }
 
+// deliverCommand is how a comment thread reaches the agent that published the
+// artifact. By default it is the next turn in that T3 thread, written to the
+// command's stdin. A person who keeps their agents elsewhere gives a command of
+// their own: it is run directly, never through a shell, with the thread as its
+// one argument and the same prompt on its stdin.
+func deliverCommand(deliverCmd, thread string) *exec.Cmd {
+	if deliverCmd == "" {
+		return exec.Command(t3bin(), "thread", "send", thread, "-")
+	}
+	cmd := exec.Command(deliverCmd, thread)
+	cmd.Env = append(os.Environ(),
+		"CANVI_THREAD_ID="+thread,
+		"CANVI_COMMENT_THREAD_ID="+thread,
+	)
+	return cmd
+}
+
 // node runs on each machine that hosts agent sessions. When an editor sends a
 // comment thread to the agent, the node on the machine that last published
 // the artifact hands it to that T3 thread as its next turn.
-func (c *client) node() {
+func (c *client) node(deliverCmd string) {
 	host := c.actor["host"]
 	cur := home(".local", "state", "canvi", "cursor")
 	since := -1
@@ -671,6 +726,9 @@ func (c *client) node() {
 	var me struct{ Login string }
 	must(0, c.do("GET", "/api/me", nil, &me))
 	fmt.Fprintf(os.Stderr, "canvi node: %s watching %s as %s\n", host, c.url, me.Login)
+	if deliverCmd != "" {
+		fmt.Fprintf(os.Stderr, "canvi node: delivering through %s\n", deliverCmd)
+	}
 	for {
 		err := c.stream("/api/events?since="+strconv.Itoa(since), func(_ []byte, e Event) {
 			since = e.Seq
@@ -713,7 +771,10 @@ func (c *client) node() {
 			t.Agent = "failed" // unless it gets through: tried three times, then the thread says so and can be sent again
 			for try := 0; try < 3 && t.Agent == "failed"; try++ {
 				time.Sleep(time.Duration(try*try) * time.Second)
-				cmd := exec.Command(t3bin(), "thread", "send", to.Thread, "-")
+				cmd := deliverCommand(deliverCmd, to.Thread)
+				if deliverCmd != "" { // where the artifact is, for a command that does not know this machine's sessions
+					cmd.Env = append(cmd.Env, "CANVI_ARTIFACT_ID="+a.ID, "CANVI_ARTIFACT_URL="+a.URL)
+				}
 				cmd.Stdin = strings.NewReader(b.String())
 				if out, err := cmd.CombinedOutput(); err != nil {
 					fmt.Fprintf(os.Stderr, "canvi node: delivery failed: %v %s\n", err, out)
