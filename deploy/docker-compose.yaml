@@ -24,6 +24,10 @@ services:
       - --trust-proxy
       - --identity-header
       - Remote-User
+      # Sweep orphaned blobs weekly from inside the container: no cron job and
+      # no host timer to keep alive next to it.
+      - --gc-interval
+      - 168h
     volumes:
       - ./data:/data
     networks:

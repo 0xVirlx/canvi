@@ -36,7 +36,11 @@ upstream does.
   removes blobs no version names. It reads every version before deleting
   anything and removes nothing at all if one of them cannot be read, and it
   keeps blobs newer than `--min-age` so an upload in progress is never taken. It
-  can run while the server is up.
+  can run while the server is up. `serve --gc-interval DURATION` runs the same
+  sweep on that clock for as long as the server runs, holding the store's write
+  lock so it can never see a commit half done, and stopping before the store
+  closes. That makes cleanup a flag in the deployment instead of a cron job or a
+  host systemd timer; it is off unless asked for, and its cutoff is 24 hours.
 - **Agent delivery and thread IDs.** `CANVI_THREAD_ID` takes precedence over
   `T3CODE_THREAD_ID`, so a harness that already names its thread can pass it
   through. Thread names may carry `%` and run to 256 characters, which is what a

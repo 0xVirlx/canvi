@@ -303,6 +303,17 @@ func GC(dir string, dryRun bool, minAge time.Duration) (removed int, bytes int64
 	return removed, bytes, nil
 }
 
+// GC sweeps a store that is open and serving. It takes the write lock every
+// change takes, so a commit's blob is named before the sweep's read and the
+// sweep can only see blobs that are orphans for good. GC itself reads plain
+// files under the store's directory and takes no lock, so the one it holds is
+// never taken again.
+func (s *Store) GC(dryRun bool, minAge time.Duration) (int, int64, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return GC(s.dir, dryRun, minAge)
+}
+
 // ---- artifacts, versions, refs
 
 func (s *Store) Meta(id string) (*Meta, error) {

@@ -222,3 +222,49 @@ func TestGCOnAnEmptyStore(t *testing.T) {
 		t.Fatalf("gc = %d, %d; want nothing", removed, size)
 	}
 }
+
+// A sweep of a store that is open and serving takes the write lock every change
+// takes, so it cannot read a half-finished commit as an orphan, and the store
+// goes on writing afterwards.
+func TestStoreGCSweepsUnderTheLock(t *testing.T) {
+	dir := t.TempDir()
+	st := must(Open(dir))
+	defer st.Close()
+	m := &Meta{Title: "Swept while serving", Owner: "alice", Access: "tailnet"}
+	must(0, st.Create(m))
+	kept := must(st.PutBlob(strings.NewReader("kept by a version")))
+	_, err := st.Commit(m.ID, Commit{Base: -1, By: "alice", Put: map[string]File{"index.html": kept}})
+	must(0, err)
+	orphan := must(st.PutBlob(strings.NewReader("named by nothing")))
+
+	removed, size, err := st.GC(false, 0)
+	if err != nil {
+		t.Fatalf("Store.GC: %v", err)
+	}
+	if removed != 1 || size != int64(len("named by nothing")) {
+		t.Fatalf("Store.GC removed %d blobs (%d bytes), want one (%d)", removed, size, len("named by nothing"))
+	}
+	if blobExists(t, dir, orphan.Hash) {
+		t.Fatal("Store.GC kept an orphaned blob")
+	}
+	if !blobExists(t, dir, kept.Hash) {
+		t.Fatal("Store.GC removed a blob a version names")
+	}
+
+	// The lock it held is released: another write still goes through.
+	after := must(st.PutBlob(strings.NewReader("uploaded after the sweep")))
+	cur, err := st.Meta(m.ID)
+	must(0, err)
+	if _, err := st.Commit(m.ID, Commit{Base: cur.Head, By: "alice", Put: map[string]File{"about.html": after}}); err != nil {
+		t.Fatalf("commit after the sweep: %v", err)
+	}
+	if !blobExists(t, dir, kept.Hash) || !blobExists(t, dir, after.Hash) {
+		t.Fatal("the commit after the sweep lost a blob it names")
+	}
+	if removed, _, err = st.GC(false, 0); err != nil || removed != 0 {
+		t.Fatalf("the sweep after the commit = %d, %v; want nothing", removed, err)
+	}
+	if !blobExists(t, dir, after.Hash) {
+		t.Fatal("the sweep took a blob the newest version names")
+	}
+}

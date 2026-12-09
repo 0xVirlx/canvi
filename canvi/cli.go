@@ -43,7 +43,7 @@ const usage = `canvi: publish pages to the tailnet canvas, and work with them
   doctor                                            check this machine's wiring
   gc [--data DIR] [--dry-run] [--min-age 1h]        remove blobs no version names
   serve [--data DIR] [--addr 127.0.0.1:7070] [--url URL] [--dev-user NAME]
-          [--trust-proxy] [--identity-header HEADER]
+          [--trust-proxy] [--identity-header HEADER] [--gc-interval DURATION]
 
 The server address comes from CANVI_URL or ~/.config/canvi/url.`
 
@@ -173,6 +173,23 @@ func first(fl map[string][]string, k string) string {
 	return ""
 }
 
+// parseGCInterval reads --gc-interval: how often serve sweeps its own store, and
+// nothing at all when the flag is absent. A period of zero or less is a typo,
+// not a way to ask for no sweep, so it is refused rather than read as "off".
+func parseGCInterval(v string) (time.Duration, error) {
+	if v == "" {
+		return 0, nil
+	}
+	d, err := time.ParseDuration(v)
+	if err != nil {
+		return 0, err
+	}
+	if d <= 0 {
+		return 0, errors.New("gc-interval must be positive")
+	}
+	return d, nil
+}
+
 // seen remembers the last version of each artifact this session read or
 // wrote. Publishing sends it as the base, so a change made by someone else in
 // between is refused instead of silently overwritten.
@@ -210,10 +227,14 @@ func main() {
 			return d
 		}
 		addr := def("addr", "127.0.0.1:7070")
+		gcInterval, err := parseGCInterval(first(fl, "gc-interval"))
+		if err != nil {
+			die("%v", err)
+		}
 		// Stopping is not a failure: a signal ends serve with no error, so
 		// `docker stop` leaves the container at exit code 0.
 		if err := serve(def("data", home(".local", "share", "canvi")), addr, def("url", "http://"+addr),
-			first(fl, "dev-user"), fl["trust-proxy"] != nil, first(fl, "identity-header")); err != nil {
+			first(fl, "dev-user"), fl["trust-proxy"] != nil, first(fl, "identity-header"), gcInterval); err != nil {
 			die("%v", err)
 		}
 	case "skill":

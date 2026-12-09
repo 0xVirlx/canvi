@@ -150,10 +150,23 @@ canvi gc --data ./data             # and then remove it
 In a container, run the same command through the image:
 `docker exec canvi canvi gc --data /data --dry-run`.
 
-It keeps every blob newer than `--min-age` (default `1h`), so an upload that is
-in progress is never taken, and it removes nothing at all if one version file
-cannot be read. It can run while the server does. Once a week is plenty:
+A sweep keeps every blob newer than `--min-age` (default `1h`), so an upload that
+is in progress is never taken, and it removes nothing at all if one version file
+cannot be read. It can run while the server does.
 
-```cron
-17 4 * * 0 canvi gc --data /data --min-age 24h >/dev/null
+The container can also do this itself, with no cron job and no host timer to
+keep alive: `serve --gc-interval DURATION` sweeps on that clock for as long as
+the server runs, keeping blobs younger than 24 hours. The compose file in this
+directory already asks for a weekly sweep:
+
+```yaml
+    command:
+      # ...
+      - --gc-interval
+      - 168h
 ```
+
+`docker logs canvi` then says `canvi: periodic gc every 168h0m0s (min-age 24h)`
+at startup, and `canvi: gc removed N blobs (B bytes)` after each sweep that
+found something. Without the flag nothing is swept automatically, and the manual
+command above stays available.

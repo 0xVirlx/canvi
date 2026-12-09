@@ -32,6 +32,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 	"unicode"
@@ -967,10 +968,35 @@ func (sv *Server) seedTypes() error {
 	return nil
 }
 
+// runPeriodicGC sweeps orphaned blobs on the server's own clock, so a container
+// needs no cron job and no host timer. A blob younger than minAge is left alone:
+// an upload in progress is not named by a version yet. The sweep returns as soon
+// as ctx ends, so a stop does not wait for the next tick.
+func runPeriodicGC(ctx context.Context, st *Store, interval, minAge time.Duration) {
+	t := time.NewTicker(interval)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			removed, bytes, err := st.GC(false, minAge)
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "canvi: gc: %v\n", err)
+				continue
+			}
+			if removed > 0 {
+				fmt.Fprintf(os.Stderr, "canvi: gc removed %d blobs (%d bytes)\n", removed, bytes)
+			}
+		}
+	}
+}
+
 // serve listens. Identity is a header, so whoever can reach the port can claim
 // any login: by default that is this machine only, behind `tailscale serve`.
 // trustProxy says a reverse proxy on a network only it is on does that job.
-func serve(dir, addr, url, dev string, trustProxy bool, idHeader string) error {
+// gcInterval is how often the server sweeps its own store, or 0 for never.
+func serve(dir, addr, url, dev string, trustProxy bool, idHeader string, gcInterval time.Duration) error {
 	host, _, err := net.SplitHostPort(addr)
 	ip := net.ParseIP(host)
 	loopback := err == nil && ip != nil && ip.IsLoopback()
@@ -994,10 +1020,22 @@ func serve(dir, addr, url, dev string, trustProxy bool, idHeader string) error {
 	// would otherwise hold the stop until the runtime gave up and killed it.
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	// Tracked so that a stop ends the sweep before the store is closed under it.
+	var wg sync.WaitGroup
+	if gcInterval > 0 {
+		fmt.Fprintf(os.Stderr, "canvi: periodic gc every %s (min-age 24h)\n", gcInterval)
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			runPeriodicGC(ctx, st, gcInterval, 24*time.Hour)
+		}()
+	}
 	failed := make(chan error, 1)
 	go func() { failed <- srv.ListenAndServe() }()
 	select {
 	case err := <-failed:
+		stop()
+		wg.Wait()
 		st.Close()
 		if errors.Is(err, http.ErrServerClosed) {
 			return nil
@@ -1007,6 +1045,7 @@ func serve(dir, addr, url, dev string, trustProxy bool, idHeader string) error {
 	}
 	stop() // a second signal now ends the process at once
 	fmt.Fprintln(os.Stderr, "canvi: stopping")
+	wg.Wait()  // the sweep has seen the stop and is done
 	st.Close() // ends open /api/events streams, so the handlers below can finish
 	sctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()

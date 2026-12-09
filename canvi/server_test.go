@@ -6,6 +6,7 @@ package main
 // reaches it.
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -14,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestThreadIDFromTheEnvironment(t *testing.T) {
@@ -64,8 +66,75 @@ func TestDeliverCommandUsesACustomCommandWithoutAShell(t *testing.T) {
 }
 
 func TestServeRefusesNonLoopbackWithoutTrustProxy(t *testing.T) {
-	if err := serve("", "0.0.0.0:0", "http://127.0.0.1:0", "", false, ""); err == nil {
+	if err := serve("", "0.0.0.0:0", "http://127.0.0.1:0", "", false, "", 0); err == nil {
 		t.Fatal("serve accepted a non-loopback address without --trust-proxy")
+	}
+}
+
+// The built-in sweep runs on the server's own clock, and ends as soon as the
+// server is told to stop: a container needs neither a cron job nor a timer, and
+// a shutdown never waits for the next tick.
+func TestRunPeriodicGCSweepsAndStops(t *testing.T) {
+	dir := t.TempDir()
+	st := must(Open(dir))
+	defer st.Close()
+	orphan := must(st.PutBlob(strings.NewReader("named by nothing")))
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		runPeriodicGC(ctx, st, 15*time.Millisecond, 0)
+	}()
+
+	gone := false
+	for i := 0; i < 400 && !gone; i++ {
+		time.Sleep(5 * time.Millisecond)
+		gone = !blobExists(t, dir, orphan.Hash)
+	}
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("runPeriodicGC did not return after its context ended")
+	}
+	if !gone {
+		t.Fatal("the periodic sweep never removed an orphaned blob")
+	}
+}
+
+// --gc-interval is off unless asked for, and a period of zero or less is a typo
+// rather than a way to ask for no sweep.
+func TestParseGCInterval(t *testing.T) {
+	cases := []struct {
+		in   string
+		want time.Duration
+		bad  bool
+	}{
+		{"", 0, false}, // not set: no sweep, exactly as before the flag existed
+		{"168h", 168 * time.Hour, false},
+		{"90s", 90 * time.Second, false},
+		{"0", 0, true},
+		{"0s", 0, true},
+		{"-5m", 0, true},
+		{"weekly", 0, true},
+	}
+	for _, c := range cases {
+		got, err := parseGCInterval(c.in)
+		if c.bad {
+			if err == nil {
+				t.Errorf("parseGCInterval(%q) = %s, want an error", c.in, got)
+			}
+			continue
+		}
+		if err != nil {
+			t.Errorf("parseGCInterval(%q): %v", c.in, err)
+		} else if got != c.want {
+			t.Errorf("parseGCInterval(%q) = %s, want %s", c.in, got, c.want)
+		}
+	}
+	if _, err := parseGCInterval("0s"); err == nil || !strings.Contains(err.Error(), "gc-interval must be positive") {
+		t.Errorf("a zero period failed with %v, want the hint that it must be positive", err)
 	}
 }
 
