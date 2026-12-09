@@ -18,10 +18,12 @@
 
   const view = document.getElementById('view'), world = document.getElementById('world')
   const panel = document.getElementById('panel'), pickBox = document.getElementById('pick'), statusEl = document.getElementById('status')
+  const bar = document.getElementById('bar'), mPrev = document.getElementById('m-prev'), mNext = document.getElementById('m-next'), mPos = document.getElementById('m-pos')
+  const mMore = document.getElementById('m-more'), mMenu = document.getElementById('m-menu'), mStatus = document.getElementById('m-status')
   const me = await user.me(), canEdit = me.canEdit
   const norm = o => JSON.stringify(o, null, 1)
   const text = path => fetch(path, { cache: 'no-store' }).then(r => (r.ok ? r.text() : null))
-  const status = s => (statusEl.textContent = s)
+  const status = s => ((statusEl.textContent = s), (mStatus.textContent = s))
   const BASE = ':host{display:block;background:#fff;color:#111;font:16px/1.4 system-ui,sans-serif;text-align:left;overflow:hidden}'
   const PLAY = '<svg viewBox="0 0 16 16" width="1em" height="1em" aria-hidden="true"><path d="M4.5 2.8v10.4L13 8z" fill="currentColor"/></svg>'
   const SMALL = 120, TINY = 48 // on-screen widths, in px: below SMALL a canvas opens on its first artboard; below TINY an artboard shows no name
@@ -32,6 +34,7 @@
   const removed = new Set()
   let sel = null, selBoard = null, selNote = null, editing = null
   let deck = false, zoom = 1, px = 60, py = 80, undo = [], timer
+  let at = 0 // which artboard the phone stepper is on, as an index into order
 
   // ---- files <-> DOM
 
@@ -95,6 +98,7 @@
     world.style.transform = `translate(${px}px,${py}px) scale(${zoom})`
     world.style.setProperty('--z', zoom) // labels keep their size on screen at any zoom
     document.getElementById('zoom').textContent = Math.round(zoom * 100) + '%'
+    stepper()
     document.title = index.title || 'Design'
   }
 
@@ -207,6 +211,8 @@
     sel = el || null
     selBoard = name || null
     selNote = note || null
+    if (name && index?.order.includes(name)) at = index.order.indexOf(name)
+    stepper()
     props()
     clearTimeout(select.t) // tell the agent what the person is pointing at
     if (db && name) select.t = setTimeout(() => db.doc(`users/${me.id}/view`).set({ board: name, tag: sel?.tagName.toLowerCase() || null, text: (sel?.innerText || '').slice(0, 200) }).catch(() => {}), 500)
@@ -390,6 +396,24 @@
     layout()
   }
   const focus = name => fit([name])
+  // A phone shows one artboard at a time, so the bar carries a stepper for it.
+  // It only appears with something to step through; a wide screen never shows
+  // it and is framed exactly as it always was.
+  function stepper() {
+    const order = index?.order || [], n = order.length
+    bar.classList.toggle('multi', n > 1)
+    at = Math.min(Math.max(at, 0), Math.max(0, n - 1))
+    mPos.textContent = n ? `${at + 1} / ${n}` : ''
+    mPrev.disabled = at <= 0
+    mNext.disabled = at >= n - 1
+  }
+  function jump(d) {
+    const to = Math.min(index.order.length - 1, Math.max(0, at + d))
+    if (to === at) return
+    at = to
+    focus(index.order[to])
+    stepper()
+  }
   // A canvas opens showing everything. When that would leave the artboards too
   // small to read (a long deck, a phone), it opens on the first one instead.
   // Until the person moves the view it follows the screen: a turned phone,
@@ -397,8 +421,10 @@
   let opened
   function open() {
     fit()
-    const first = index.boards[index.order[0]]
-    if (first && first.w * zoom < SMALL) focus(index.order[0])
+    const narrow = view.clientWidth <= 720, order = index.order
+    const name = narrow && order.length > 1 ? order[Math.min(at, order.length - 1)] : order[0]
+    const first = index.boards[name]
+    if (first && ((narrow && order.length > 1) || first.w * zoom < SMALL)) focus(name)
     opened = [zoom, px, py].join()
   }
   new ResizeObserver(() => opened === [zoom, px, py].join() && open()).observe(view)
@@ -444,6 +470,7 @@
   canvi.pictures = kind => (selBoard ? [boards.get(selBoard).host] : kind === 'pdf' ? index.order.map(n => boards.get(n).host) : [view])
   addEventListener('keydown', e => {
     if (editing) return void (e.key === 'Escape' && editing.blur())
+    if (e.key === 'Escape' && !mMenu.hidden) return tools(false)
     if (/INPUT|TEXTAREA|SELECT/.test(e.target.tagName)) return
     if (cur) {
       if (e.key === 'Escape') return stop()
@@ -552,12 +579,34 @@
   document.getElementById('fit').onclick = () => fit()
   document.getElementById('in').onclick = () => zoomBy(1.25)
   document.getElementById('out').onclick = () => zoomBy(0.8)
+  // On a phone the bar keeps only the stepper, Play, Fit and this: what does
+  // not fit lives behind the +, one tap away.
+  const tools = on => {
+    mMenu.hidden = !on
+    mMore.setAttribute('aria-expanded', String(on))
+    mMore.textContent = on ? '✕' : '+'
+  }
+  mMore.onclick = e => (e.stopPropagation(), tools(mMenu.hidden))
+  mMenu.addEventListener('click', e => e.target.closest('button:not(.keep)') && tools(false))
+  addEventListener('pointerdown', e => mMenu.hidden || e.composedPath().includes(mMenu) || e.composedPath().includes(mMore) || tools(false), true)
+  mPrev.onclick = () => jump(-1)
+  mNext.onclick = () => jump(1)
+  document.getElementById('m-add-board').onclick = addBoard
+  document.getElementById('m-add-note').onclick = addNote
+  document.getElementById('m-out').onclick = () => zoomBy(0.8)
+  document.getElementById('m-in').onclick = () => zoomBy(1.25)
   const playBtn = document.getElementById('play')
-  playBtn.onclick = () => playFrom(selBoard || index.order[0])
+  // A phone plays the artboard it is showing; a wide canvas plays the same one
+  // it always did.
+  playBtn.onclick = () => playFrom(selBoard || (view.clientWidth <= 720 && index.order[at]) || index.order[0])
   document.body.classList.toggle('readonly', !canEdit)
 
   await load()
-  if (deck) { document.getElementById('add-board').textContent = 'Add slide'; playBtn.textContent = 'Present' }
+  if (deck) {
+    document.getElementById('add-board').textContent = 'Add slide'
+    document.getElementById('m-add-board').textContent = 'Add slide'
+    playBtn.textContent = 'Present'
+  }
   props()
   status(canEdit ? 'Saved · v' + version : 'View only · v' + version)
 })()
