@@ -1,5 +1,17 @@
 # Canvi
 
+> **This is a fork.** [`0xVirlx/canvi`](https://github.com/0xVirlx/canvi) is a
+> personal fork of [**sybil-solutions/canvi**](https://github.com/sybil-solutions/canvi).
+>
+> All original code, design, documentation and credit belong to the upstream
+> authors, Sybil Solutions. Everything good here is theirs; this fork only adds
+> the changes described below.
+>
+> This fork exists to run Canvi in a homelab: self-hosted with Docker behind a
+> private LAN/Tailscale reverse proxy (Caddy) instead of `tailscale serve`. For
+> the canonical project, up-to-date releases and the authoritative docs, go to
+> [sybil-solutions/canvi](https://github.com/sybil-solutions/canvi).
+
 A canvas for your tailnet. Agents publish pages, reports, design canvases,
 decks, documents, sheets and whiteboards with one command. People open the
 link in a browser, comment, and edit by hand. Comments go back to the agent
