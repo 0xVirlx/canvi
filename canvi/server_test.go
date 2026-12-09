@@ -11,6 +11,8 @@ import (
 	"net/http/httptest"
 	"os"
 	"slices"
+	"strconv"
+	"strings"
 	"testing"
 )
 
@@ -121,5 +123,126 @@ func TestHandlerBehindAProxy(t *testing.T) {
 	}
 	if want := map[string]string{"login": "alice@example.com", "url": "https://canvi.example.com"}; me["login"] != want["login"] || me["url"] != want["url"] {
 		t.Fatalf("answer = %v, want %v", me, want)
+	}
+}
+
+// A typed artifact owns project/ alone: the type's own files reach a version
+// from its layer, not from the version's file map. Publishing a whole download
+// back therefore sends every file, and one that did not change is dropped from
+// the write. That is only safe for the type's files. Replacing everything
+// (keep=0, what `canvi publish --replace` sends) starts the new version from an
+// empty map, so dropping an unchanged project/ file there silently loses it.
+func TestReplaceKeepsUnchangedProjectFilesOfATypedArtifact(t *testing.T) {
+	st, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatalf("opening the store: %v", err)
+	}
+	sv := &Server{st: st, url: "https://canvi.example.com", addr: "127.0.0.1:7070", idHeader: "Remote-User"}
+	if err := sv.seedTypes(); err != nil {
+		t.Fatalf("seeding the built-in types: %v", err)
+	}
+	h := sv.Handler()
+	call := func(method, target string, in any) (int, []byte) {
+		t.Helper()
+		body, err := json.Marshal(in)
+		if err != nil {
+			t.Fatalf("building %s %s: %v", method, target, err)
+		}
+		r := httptest.NewRequest(method, target, strings.NewReader(string(body)))
+		r.Host = "canvi.example.com"
+		r.Header.Set("Remote-User", "alice@example.com")
+		r.Header.Set("Content-Type", "application/json")
+		r.Header.Set("X-Canvi", "1") // a write from a client, not a page elsewhere
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		return w.Code, w.Body.Bytes()
+	}
+
+	code, out := call("POST", "/api/a", map[string]any{"title": "Notes", "type": "doc"})
+	if code != http.StatusOK {
+		t.Fatalf("creating a doc answered %d: %s", code, out)
+	}
+	var made struct{ Artifact view }
+	if err := json.Unmarshal(out, &made); err != nil {
+		t.Fatalf("the answer is not JSON: %v", err)
+	}
+	id := made.Artifact.ID
+	if made.Artifact.Head == 0 {
+		t.Fatalf("a new doc has no version: %s", out)
+	}
+
+	files := func() map[string]File {
+		t.Helper()
+		m, err := sv.st.Meta(id)
+		if err != nil {
+			t.Fatalf("reading the artifact: %v", err)
+		}
+		f, _, err := sv.st.Files(id, m.Head)
+		if err != nil {
+			t.Fatalf("reading the files at v%d: %v", m.Head, err)
+		}
+		return f
+	}
+	head := func() int {
+		t.Helper()
+		m, err := sv.st.Meta(id)
+		if err != nil {
+			t.Fatalf("reading the artifact: %v", err)
+		}
+		return m.Head
+	}
+	commit := func(keep bool, put map[string]any) (int, []byte) {
+		t.Helper()
+		q := "?base=" + strconv.Itoa(head()) + "&msg=test"
+		if !keep {
+			q += "&keep=0" // what --replace asks for
+		}
+		return call("POST", "/api/a/"+id+"/v"+q, map[string]any{"files": put})
+	}
+	text := func(hash string) string {
+		t.Helper()
+		b, err := os.ReadFile(sv.st.BlobPath(hash))
+		if err != nil {
+			t.Fatalf("reading the blob %s: %v", hash, err)
+		}
+		return string(b)
+	}
+
+	if code, out := commit(true, map[string]any{"project/a.html": "<p>a</p>", "project/b.html": "<p>b</p>"}); code != http.StatusOK {
+		t.Fatalf("writing two pages answered %d: %s", code, out)
+	}
+	before := files()
+	if _, has := before["project/a.html"]; !has {
+		t.Fatalf("project/a.html was not written: %v", before)
+	}
+	owned := before["index.html"].Hash // the editor the type brings
+	if owned == "" {
+		t.Fatalf("a doc has no index.html from its type: %v", before)
+	}
+
+	code, out = commit(false, map[string]any{
+		"project/a.html": "<p>a</p>",  // unchanged, as a download published back sends it
+		"project/c.html": "<p>c</p>",  // new
+		"index.html":     text(owned), // unchanged, owned by the type
+	})
+	if code != http.StatusOK {
+		t.Fatalf("replacing a doc answered %d: %s", code, out)
+	}
+	after := files()
+	if after["project/a.html"] != before["project/a.html"] {
+		t.Errorf("project/a.html did not survive the replace: %v, want %v", after["project/a.html"], before["project/a.html"])
+	}
+	if _, has := after["project/c.html"]; !has {
+		t.Errorf("project/c.html was not written: %v", after)
+	}
+	if _, has := after["project/b.html"]; has {
+		t.Errorf("project/b.html was kept by a replace: %v", after)
+	}
+	if after["index.html"].Hash != owned {
+		t.Errorf("index.html changed to %q, want the type's %q", after["index.html"].Hash, owned)
+	}
+
+	if code, out := commit(true, map[string]any{"index.html": "<p>mine now</p>"}); code != http.StatusBadRequest {
+		t.Errorf("writing the type's own file answered %d, want %d: %s", code, http.StatusBadRequest, out)
 	}
 }

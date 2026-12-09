@@ -557,11 +557,13 @@ func (sv *Server) commit(w http.ResponseWriter, r *http.Request, c *ctx) {
 	if c.m.Type != "" && c.m.Type != "type" { // the type owns everything else, the editor included
 		live, _, _ := sv.st.Files(c.m.ID, c.m.Head)
 		for p, f := range cm.Put {
-			if live[p] == f { // unchanged, as when a whole download is published back
-				delete(cm.Put, p)
-			} else if !strings.HasPrefix(p, "project/") {
-				fail(w, 400, "this is a "+c.m.Type+" artifact: write only under project/ (got "+p+")")
-				return
+			if !strings.HasPrefix(p, "project/") {
+				if live[p] == f { // unchanged type-owned file, as when a whole download is published back
+					delete(cm.Put, p)
+				} else {
+					fail(w, 400, "this is a "+c.m.Type+" artifact: write only under project/ (got "+p+")")
+					return
+				}
 			}
 		}
 	}

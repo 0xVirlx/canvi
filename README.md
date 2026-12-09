@@ -49,6 +49,11 @@ upstream does.
   server in a container behind a reverse proxy, and
   [`.github/workflows/ci.yml`](.github/workflows/ci.yml), which runs `go vet`,
   `go test` and a `docker build` on every push to `main` and every pull request.
+- **`--replace` on a typed artifact.** Publishing a whole download back with
+  `keep=0` no longer drops an unchanged `project/` file: only files the type
+  itself owns are skipped when they did not change, since they arrive from the
+  type's layer rather than from the version. Writing a type-owned file with
+  different content is still refused with 400.
 - **Untouched, so `upstream/main` keeps merging cleanly.** `canvi/web/`,
   `canvi/types/` and `.github/workflows/release.yml` are upstream's, byte for
   byte, and none of the changes above are in them.
