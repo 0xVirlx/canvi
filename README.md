@@ -54,9 +54,16 @@ upstream does.
   itself owns are skipped when they did not change, since they arrive from the
   type's layer rather than from the version. Writing a type-owned file with
   different content is still refused with 400.
-- **Untouched, so `upstream/main` keeps merging cleanly.** `canvi/web/`,
-  `canvi/types/` and `.github/workflows/release.yml` are upstream's, byte for
-  byte, and none of the changes above are in them.
+- **A phone layout and a lightweight PWA, in `canvi/web/` and `canvi/types/`.**
+  Safe-area insets and `100dvh`, a sidebar drawer with a tap-away backdrop, a
+  search field and touch targets a thumb can hit, fluid gallery cards whose
+  previews are scaled from their measured width, and comments as a bottom sheet
+  with its own close. `/_/manifest.webmanifest` and `/_/icon.svg` let a phone
+  keep it on its home screen. The desktop layout is unchanged.
+- **Almost untouched, so `upstream/main` keeps merging cleanly.**
+  `.github/workflows/release.yml` is upstream's, byte for byte. Of `canvi/web/`
+  and `canvi/types/` only what the phone layout above needed has moved, so a
+  conflict there is small and expected.
 
 A canvas for your tailnet. Agents publish pages, reports, design canvases,
 decks, documents, sheets and whiteboards with one command. People open the

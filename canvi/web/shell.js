@@ -45,7 +45,9 @@ const ago = t => {
 }
 const kind = a => a.type || 'page'
 const side = $('aside', { className: 'side' }), main = $('div', { className: 'main' })
-fill(document.getElementById('app'), side, main)
+// Beside the sidebar on a phone: a tap on it shuts the drawer, as tapping outside one should.
+const scrim = $('div', { className: 'scrim', 'aria-hidden': 'true', onclick: () => ((shut = true), paint()) })
+fill(document.getElementById('app'), side, scrim, main)
 let me, stop = () => {}, fresh // the id of what this person just made: it opens ready to be typed in
 
 // ---- the look, remembered by this browser: the sidebar and the picture across the top of the list
@@ -272,6 +274,15 @@ function gallery() {
   const h1 = $('h1'), count = $('span', { className: 'dim grow' }), empty = $('p', { className: 'empty' })
   const more = $('button', { className: 'next', onclick: () => load() }), make = $('button', { onclick: () => create(type) })
   let q = new URLSearchParams(location.search), total = 0, turn = 0, type, timer
+  // A phone's cards are as wide as the screen it has: a preview is scaled by the
+  // card it actually got, not by a width guessed for it.
+  const fit = () => {
+    const w = Math.round(items.firstElementChild?.querySelector('.thumb')?.getBoundingClientRect().width || 0)
+    if (!w || !phone()) return
+    if (Math.abs(w - (parseFloat(items.style.getPropertyValue('--w')) || 0)) >= 1) items.style.setProperty('--w', w)
+  }
+  const watch = new ResizeObserver(fit)
+  watch.observe(items)
   const find = $('input', { className: 'find', type: 'search', placeholder: 'Search', 'aria-label': 'Search', value: q.get('q') || '', oninput: () => {
     clearTimeout(timer)
     timer = setTimeout(() => {
@@ -308,7 +319,7 @@ function gallery() {
     eye.observe(thumb)
     return thumb
   }
-  stop = () => (clearTimeout(timer), eye.disconnect(), (line.length = 0), live.forEach(f => f()))
+  stop = () => (clearTimeout(timer), eye.disconnect(), watch.disconnect(), (line.length = 0), live.forEach(f => f()))
   const fits = a => (q.get('archived') ? !!a.archived : !a.archived || !!q.get('q')) && (!q.has('folder') || a.folder === q.get('folder'))
   const item = a => {
     // Once filed elsewhere, an item stays only if it still belongs in what is shown.
@@ -340,6 +351,7 @@ function gallery() {
     total = r.total
     items.append(...r.items.filter(a => !shown.has(a.id) && shown.add(a.id)).map(item)) // a list that moved between two askings may repeat one
     tally()
+    fit()
   }
   fill(page, cover(), $('header', {}, toggle(), h1, count, find, make), items, more, empty)
   fill(main, page)
@@ -526,7 +538,10 @@ async function viewer(id) {
     rail.hidden = !railOpen
     if (!railOpen) return
     const box = $('textarea', { placeholder: 'Add a comment…', rows: 2 })
-    fill(rail, 
+    const shutRail = () => ((railOpen = false), drawBar(), drawRail())
+    fill(rail,
+      $('div', { className: 'railhead' }, $('span', { textContent: 'Comments' }), $('span', { className: 'grow' }),
+        $('button', { className: 'quiet icon', title: 'Close comments', 'aria-label': 'Close comments', textContent: '✕', onclick: shutRail })),
       $('div', { className: 'thread' },
         anchor && $('blockquote', { textContent: anchor }),
         box,

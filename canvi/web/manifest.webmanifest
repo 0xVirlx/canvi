@@ -1,0 +1,14 @@
+{
+  "name": "Canvi",
+  "short_name": "Canvi",
+  "description": "A canvas for your tailnet.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#141413",
+  "theme_color": "#141413",
+  "icons": [
+    { "src": "/_/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
+  ]
+}

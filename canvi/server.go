@@ -40,6 +40,10 @@ import (
 //go:embed web types skills
 var assets embed.FS
 
+// A manifest is named by a type Go has none of, and the shell's copy under /_/
+// is served by the same table: say what it is rather than let it be sniffed.
+func init() { mime.AddExtensionType(".webmanifest", "application/manifest+json") }
+
 // build names this build by what it holds. A browser uses it to tell that the
 // shell it has is an old copy, and to keep the copy it has while it is not.
 var build = func() string {

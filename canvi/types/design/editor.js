@@ -357,6 +357,8 @@
       button('Box', () => insert('<div style="padding: 16px; border-radius: 8px; background: #eeeeee">Box</div>')),
       button('Link', () => insert('<a href="" style="color: inherit">Link</a>')),
       button('Image', () => insert('<img src="" alt="" style="max-width: 100%">'))))
+    // A phone shows the panel at the bottom: its first line puts it away again.
+    kids.unshift($('button', { className: 'close', 'aria-label': 'Close the panel', title: 'Close', textContent: '✕', onclick: () => select(null) }))
     panel.replaceChildren(...kids.flat().filter(Boolean))
   }
 
