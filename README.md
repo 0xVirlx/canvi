@@ -195,9 +195,15 @@ upstream does.
   this fork adds is opt-in, and with none of them set the command line, the HTTP
   API and the delivery path are upstream's.
 - **Upstream files, byte for byte.** `.github/workflows/release.yml`,
-  `install.sh`, `deploy.sh`, `canvi/chat.go`, `canvi/export.go`, `canvi/site.go`,
-  `canvi/backup.go`, `canvi/skills/` and `canvi/web/kit.css` are untouched, which
-  is what keeps a merge with `upstream/main` small.
+  `deploy.sh`, `canvi/chat.go`, `canvi/export.go`, `canvi/site.go`,
+  `canvi/backup.go`, `canvi/skills/canvi/SKILL.md` and `canvi/web/kit.css` are
+  untouched, which is what keeps a merge with `upstream/main` small.
+- **The two files that only change where they download from.** `install.sh` sets
+  `REPO=${CANVI_REPO:-0xVirlx/canvi}` rather than upstream's repository, so the
+  script in this fork installs this fork's releases, and `CANVI_REPO` points it
+  back at any other. `canvi/skills/canvi-deploy/SKILL.md`, which `canvi skill
+  deploy` prints, names the same fork in its two `install.sh` addresses. Those
+  lines, and nothing else in either file, differ from `upstream/main`.
 - **Where the changes are.** `canvi/server.go`, `canvi/cli.go`, `canvi/store.go`,
   `canvi/web/{shell.js, style.css, index.html, manifest.webmanifest, icon.svg}`,
   `canvi/types/{design, sheet, whiteboard, doc}/`, `deploy/`, `Dockerfile` and
@@ -266,11 +272,11 @@ your Tailscale identity is your login.
 You need a tailnet with MagicDNS and HTTPS certificates turned on. On the
 machine that will host the canvas (Linux with systemd):
 
-    curl -fsSL https://raw.githubusercontent.com/sybil-solutions/canvi/main/install.sh | bash -s -- server
+    curl -fsSL https://raw.githubusercontent.com/0xVirlx/canvi/main/install.sh | bash -s -- server
 
 It prints the canvas's address. On every other machine, with that address:
 
-    curl -fsSL https://raw.githubusercontent.com/sybil-solutions/canvi/main/install.sh | bash -s -- https://HOST.TAILNET.ts.net:8443
+    curl -fsSL https://raw.githubusercontent.com/0xVirlx/canvi/main/install.sh | bash -s -- https://HOST.TAILNET.ts.net:8443
 
 [`install.sh`](install.sh) puts the command in `~/.local/bin`, installs the
 skills in every agent harness it finds, writes one rule into each harness's
@@ -278,6 +284,17 @@ instructions file so that agents use Canvi as the canvas, and runs the
 services. On the host it puts the server behind `tailscale serve`, which
 answers on the tailnet and nowhere else. Run it again with no argument to
 update.
+
+That script installs this fork's releases. Set `CANVI_REPO` before it to take
+the build from another fork, upstream included:
+`CANVI_REPO=sybil-solutions/canvi bash -s -- server`.
+
+To run it as a container behind a reverse proxy you already have, instead of
+`tailscale serve`, clone the repository and follow
+[`deploy/README.md`](deploy/README.md), which starts with the data folder and
+the compose build:
+
+    git clone https://github.com/0xVirlx/canvi.git
 
 Or hand the job to an agent: give it
 [`canvi/skills/canvi-deploy/SKILL.md`](canvi/skills/canvi-deploy/SKILL.md) and

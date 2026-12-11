@@ -12,9 +12,10 @@
 # runs `canvi serve` and puts it behind `tailscale serve`, for the tailnet only.
 #
 # The command comes from the latest release, unless a build was put at
-# ~/.local/bin/canvi.new first. CANVI_PORT changes the host's port from 8443.
+# ~/.local/bin/canvi.new first. CANVI_PORT changes the host's port from 8443,
+# and CANVI_REPO which repository the release comes from.
 set -eu
-REPO=sybil-solutions/canvi
+REPO=${CANVI_REPO:-0xVirlx/canvi}
 ROLE=${1:-}
 bin=~/.local/bin/canvi
 if [ -z "$ROLE" ]; then

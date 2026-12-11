@@ -77,9 +77,10 @@ a 421 means the `Host` Caddy forwarded is not the server's own address.
 ## 4. A client machine
 
 The command talks to the server; it never runs one. On each machine that
-publishes, either build it from a clone:
+publishes, either build it from a clone of this fork:
 
 ```sh
+git clone https://github.com/0xVirlx/canvi.git
 cd canvi && CGO_ENABLED=0 go build -o ~/.local/bin/canvi .
 ```
 
@@ -110,7 +111,7 @@ this machine, as a `systemd --user` unit:
 ```ini
 # ~/.config/systemd/user/canvi-node.service
 [Unit]
-Description=Canvi: deliver comments to T3 threads on this machine
+Description=Canvi: deliver comments and machine chats to T3 on this machine
 After=network-online.target
 
 [Service]
