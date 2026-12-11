@@ -78,7 +78,9 @@ html, body, #app { height: 100%; height: 100dvh; }
 .top .sheet { left: auto; min-width: 140px; }
 .top .sheet a { color: var(--muted); }
 .tools { display: contents; }
-.top .more { display: none; }
+.top .more { display: none; position: relative; }
+/* A reply that arrived while Chat sat in the menu: a dot on the button that hides it. */
+.top .more.badge::after { content: ''; position: absolute; top: 7px; right: 7px; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 2px var(--bg); }
 .title { width: auto; min-width: 8ch; max-width: 40ch; height: 32px; padding: 0 8px; border: 0; border-radius: 8px; font-size: 15px; font-weight: 600; letter-spacing: -.02em; text-overflow: ellipsis; field-sizing: content; }
 .title:not(:read-only):hover, .title:not(:read-only):focus { background: var(--surface); }
 .who { width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; background: var(--surface); box-shadow: inset 0 0 0 1px var(--line); font-size: 12px; font-weight: 600; }
@@ -107,7 +109,7 @@ html, body, #app { height: 100%; height: 100dvh; }
 .command-row code { flex: 1; min-width: 0; overflow-wrap: anywhere; white-space: pre-wrap; font-size: 12px; }
 .command-row button { flex: none; height: 28px; padding: 0 8px; box-shadow: none; color: var(--muted); }
 .download-site { display: inline-flex; align-items: center; height: 34px; margin-top: 12px; padding: 0 12px; border-radius: 8px; color: var(--on-accent); text-decoration: none; }
-.rail-head { display: flex; align-items: start; gap: 8px; padding: 16px; border-bottom: 1px solid var(--line); }
+.rail-head { position: sticky; top: 0; z-index: 2; display: flex; align-items: start; gap: 8px; padding: 16px; border-bottom: 1px solid var(--line); background: var(--bg); }
 .rail-head > div { display: flex; flex: 1; min-width: 0; flex-direction: column; gap: 5px; }
 .rail-head b { font-size: 14px; }
 .rail-head .dim { font-size: 11px; line-height: 1.5; }
@@ -117,7 +119,7 @@ html, body, #app { height: 100%; height: 100dvh; }
 .chat-new { display: flex; flex-direction: column; gap: 9px; padding: 14px 16px; border-bottom: 1px solid var(--line); }
 .chat-new label { color: var(--muted); font-size: 12px; }
 .chat-new p { margin: 4px 0 0; font-size: 12px; line-height: 1.55; }
-.chat-history { display: flex; flex-direction: column; gap: 12px; padding: 16px 12px; }
+.chat-history { display: flex; flex: 1 0 auto; flex-direction: column; gap: 12px; padding: 16px 12px; }
 .chat-msg { max-width: 92%; align-self: flex-end; padding: 9px 11px; border-radius: 10px 10px 3px 10px; background: var(--accent); color: var(--on-accent); }
 .chat-msg.agent { align-self: flex-start; border-radius: 10px 10px 10px 3px; background: var(--surface); color: var(--text); box-shadow: inset 0 0 0 1px var(--line); }
 .chat-by { margin-bottom: 5px; font-size: 10px; font-weight: 600; opacity: .7; }
@@ -141,9 +143,11 @@ html, body, #app { height: 100%; height: 100dvh; }
   .top { min-height: 44px; padding: 5px 8px; gap: 4px; }
   .top .title { flex: 1; min-width: 0; max-width: none; }
   .top .more { display: grid; }
-  .tools { display: none; position: absolute; top: calc(100% + 6px); right: 8px; width: min(280px, calc(100% - 16px)); flex-direction: column; gap: 8px; padding: 8px; border-radius: 10px; background: var(--surface); box-shadow: inset 0 0 0 1px var(--line), 0 12px 32px rgba(0, 0, 0, .5); }
+  .tools { display: none; position: absolute; top: calc(100% + 6px); right: 8px; width: min(280px, calc(100% - 16px)); max-height: calc(100dvh - 60px); overflow-y: auto; overscroll-behavior: contain; flex-direction: column; gap: 8px; padding: 8px; border-radius: 10px; background: var(--surface); box-shadow: inset 0 0 0 1px var(--line), 0 12px 32px rgba(0, 0, 0, .5); }
   .top.open .tools { display: flex; }
   .tools button, .tools select { height: 40px; max-width: none; }
+  /* A thumb's size on what a popover opens: its summary, and every choice inside it. */
+  .tools .pop summary, .tools .sheet button, .tools .sheet a { height: 40px; padding: 0 10px; }
   .tools .grow, .linkbar .dim { display: none; }
   .tools .sheet { position: static; margin-top: 6px; padding: 0; box-shadow: none; }
 }
@@ -154,8 +158,10 @@ html, body, #app { height: 100%; height: 100dvh; }
 @media (max-width: 720px) {
   html, body, #app { height: 100dvh; }
   #app { grid-template-columns: minmax(0, 1fr); }
-  .side { position: fixed; inset: 0 auto 0 0; z-index: 11; width: min(280px, 86vw); padding: calc(14px + env(safe-area-inset-top)) 12px calc(12px + env(safe-area-inset-bottom)) calc(12px + env(safe-area-inset-left)); background: var(--ground); box-shadow: none; }
+  .side { position: fixed; inset: 0 auto 0 0; z-index: 11; width: min(280px, 86vw); padding: calc(14px + env(safe-area-inset-top)) 12px calc(12px + env(safe-area-inset-bottom)) calc(12px + env(safe-area-inset-left)); overscroll-behavior: contain; background: var(--ground); box-shadow: none; }
   .scrim { display: block; position: fixed; inset: 0; z-index: 9; background: rgba(0, 0, 0, .55); }
+  /* A sheet leaves the bar above its scrim, so its toggle shuts the sheet and opens the drawer in one tap. */
+  #app.sheet-open .scrim { top: calc(44px + env(safe-area-inset-top)); }
   /* Under the drawer, and under the sheet: the one thing open over the page has the scrim behind it. */
   #app.shut:not(.sheet-open) .scrim { display: none; }
   .menu a, .menu button, .pop summary { min-height: 44px; }
@@ -167,17 +173,22 @@ html, body, #app { height: 100%; height: 100dvh; }
   /* One row of 44px, as the bar has always been on a phone, with the icons of a thumb's size inside it and the notch's height added above. */
   .top { min-height: 44px; padding: env(safe-area-inset-top) calc(8px + env(safe-area-inset-right)) 0 calc(8px + env(safe-area-inset-left)); }
   .top .icon, .top .more, .list header .toggle { width: 40px; height: 40px; }
-  .top input, .top select, .side input, .rail input, .rail textarea { font-size: 16px; }
-  .rail { position: fixed; left: 0; right: 0; bottom: 0; width: 100%; max-height: 76dvh; z-index: 10; border-left: 0; border-top: 1px solid var(--line); border-radius: 14px 14px 0 0; background: var(--bg); box-shadow: 0 -12px 36px rgba(0, 0, 0, .55); padding-bottom: env(safe-area-inset-bottom); }
+  .top input, .top select, .side input, .rail input, .rail select, .rail textarea, .dialog input, .dialog select, .dialog textarea { font-size: 16px; }
+  .rail { position: fixed; left: 0; right: 0; bottom: 0; width: 100%; max-height: 76dvh; z-index: 10; overflow-y: auto; overscroll-behavior: contain; border-left: 0; border-top: 1px solid var(--line); border-radius: 14px 14px 0 0; background: var(--bg); box-shadow: 0 -12px 36px rgba(0, 0, 0, .55); }
+  /* The comments sheet scrolls to the home indicator; a chat sheet hands that space to its composer. */
+  .rail:not(.chat) { padding-bottom: env(safe-area-inset-bottom); }
   /* A chat sheet scrolls its history, not its composer: the field stays in the thumb's reach. */
-  .rail.chat { display: flex; flex-direction: column; }
-  .rail.chat .chat-compose { position: sticky; bottom: 0; z-index: 1; background: var(--bg); }
+  .rail.chat .chat-compose { position: sticky; bottom: 0; z-index: 1; background: var(--bg); padding-bottom: calc(10px + env(safe-area-inset-bottom)); }
   .railhead, .rail-head { padding: 6px 12px; }
   .railhead button, .rail-head button { width: 40px; height: 40px; }
   .chat-switch, .chat-new, .chat-compose { padding: 10px 12px; }
+  .chat-switch select, .chat-new select, .chat-compose button, .command-row button { min-height: 40px; }
   .chat-compose textarea { min-height: 60px; }
   .thread { padding: 12px; }
   .dialog { padding: 16px; }
+  /* A phone's dialogs wrap their rows rather than run off the side of the screen. */
+  .dialog .row { flex-wrap: wrap; }
+  .dialog .row input, .dialog .row select { min-width: 0; }
 }
 
 /* The narrowest phones hold one page to a row. */

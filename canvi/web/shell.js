@@ -49,6 +49,9 @@ const side = $('aside', { className: 'side' }), main = $('div', { className: 'ma
 // viewer has open over it, as tapping outside either one should. The viewer says
 // which sheet it has open, if any, and the sheet it names is the one shut first.
 let shutSheet = null
+// The viewer's rail, told when the window crosses between a phone and a wide one:
+// it decides whether the rail is a sheet or a side rail, and nothing is left stuck.
+let syncSheet = () => {}
 const scrim = $('div', { className: 'scrim', 'aria-hidden': 'true', onclick: () => (shutSheet ? shutSheet() : ((shut = true), paint())) })
 fill(document.getElementById('app'), side, scrim, main)
 let me, stop = () => {}, fresh // the id of what this person just made: it opens ready to be typed in
@@ -62,7 +65,10 @@ const phone = () => innerWidth <= 720
 const spot = pic => (keep('at.' + pic) || '50 42 1').split(' ').map(Number), natural = new Image()
 let moving = false
 let shut = phone() || keep('side') === '0'
-matchMedia('(max-width: 720px)').addEventListener('change', e => e.matches && ((shut = true), paint()))
+matchMedia('(max-width: 720px)').addEventListener('change', e => {
+  if (e.matches) (shut = true), paint() // a phone opens with the sidebar out of the way
+  syncSheet()
+})
 function paint() {
   const pic = keep('pic') ?? 'clouds', url = pic === 'own' ? keep('own') : PICS[pic], [x, y, z] = spot(pic)
   if (natural.getAttribute('src') !== (url || '')) natural.src = url || ''
@@ -75,13 +81,26 @@ function paint() {
   side.parentNode.classList.toggle('shut', shut)
 }
 paint()
-const toggle = () => $('button', { className: 'quiet icon toggle', title: 'Sidebar', onclick: () => ((shut = !shut), phone() || keep('side', shut ? '0' : '1'), paint()),
+const toggle = () => $('button', { className: 'quiet icon toggle', title: 'Sidebar', onclick: () => {
+  if (shut && phone()) shutSheet?.() // one thing over the page at a time: the drawer takes the sheet's place
+  shut = !shut
+  phone() || keep('side', shut ? '0' : '1')
+  paint()
+},
   innerHTML: '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="1.75" y="2.75" width="12.5" height="10.5" rx="2"/><path d="M6 3v10"/></svg>' })
 addEventListener('click', e => document.querySelectorAll('details.pop[open]').forEach(d => d.contains(e.target) || (d.open = false)))
 // The viewer's menu, where the bar is too narrow to show its buttons: anything but choosing a version closes it.
-const closeMenu = () => document.querySelector('.top.open')?.classList.remove('open')
-addEventListener('click', e => e.target.closest('.more, .tools select') || closeMenu())
+// A summary and the fields of a popover inside it keep it open, or Save, Move and Export would shut on the tap that opens them.
+const closeMenu = () => { const top = document.querySelector('.top.open'); if (top) top.classList.remove('open'); return !!top }
+addEventListener('click', e => e.target.closest('.more, .tools select, .tools summary, .tools input') || closeMenu())
 addEventListener('blur', () => document.activeElement?.matches?.('.frame') && closeMenu())
+// Escape leaves whatever lies over the page, innermost first: a dialog keeps its own.
+addEventListener('keydown', e => {
+  if (e.key !== 'Escape' || document.querySelector('dialog[open]')) return
+  if (closeMenu()) return
+  if (shutSheet) return shutSheet()
+  if (!shut) (shut = true), paint()
+})
 
 function backdrop(open) {
   const pic = keep('pic') ?? 'clouds', own = keep('own')
@@ -390,6 +409,8 @@ const commandRow = (text, title) => $('div', { className: 'command-row' },
   $('button', { textContent: 'Copy', onclick: async e => { await navigator.clipboard?.writeText(text); e.currentTarget.textContent = 'Copied'; setTimeout(() => (e.currentTarget.textContent = 'Copy'), 1400) } }))
 
 function backups() {
+  // The dialog is modal: the drawer behind it would only be a scrim with nothing under it.
+  if (phone() && !shut) (shut = true), paint()
   const dlg = $('dialog', { className: 'dialog transport-dialog' })
   fill(dlg,
     $('h3', { textContent: 'A backup on every machine' }),
@@ -419,7 +440,8 @@ async function viewer(id) {
     drawSide(id)
   } })
   const tools = $('span', { className: 'tools' }), note = $('span'), rail = $('aside', { className: 'rail' })
-  const more = $('button', { className: 'quiet icon more', title: 'Menu', onclick: () => more.parentNode.classList.toggle('open'), innerHTML: DOTS })
+  // One thing is open over the page at a time: the menu takes the sheet's place.
+  const more = $('button', { className: 'quiet icon more', title: 'Menu', onclick: () => { shutSheet?.(); more.parentNode.classList.toggle('open') }, innerHTML: DOTS })
   fill(main, $('header', { className: 'top' }, toggle(), title, tools, more, note), $('div', { className: 'stage' }, frame, rail))
 
   const load = async v => {
@@ -459,7 +481,9 @@ async function viewer(id) {
     if (m.canvi === 'saved') return saved(m)
     if (m.canvi === 'picked') {
       anchor = m.text
+      railMode = 'comments' // a point made in the page is a comment, whichever sheet was last open
       railOpen = true
+      drawBar()
       drawRail()
     }
   })
@@ -491,9 +515,14 @@ async function viewer(id) {
     unserve()
     side.parentNode.classList.remove('sheet-open')
     shutSheet = null
+    syncSheet = () => {}
   }
+  // A window that turns from a phone to a wide one, or back, redraws the rail: it
+  // becomes a side rail or a sheet, and the scrim behind it follows.
+  syncSheet = drawRail
 
   function drawBar() {
+    more.classList.toggle('badge', chatUnread > 0) // a reply that arrived while Chat sits in the menu
     if (!view) return // an event can arrive before the first load has finished
     const old = view.v !== a.head
     document.title = a.title + ' · Canvi'
@@ -581,7 +610,10 @@ async function viewer(id) {
         anchor && $('blockquote', { textContent: anchor }),
         box,
         $('div', { className: 'row' },
-          $('button', { textContent: anchor ? 'Pick again' : 'Point at something', onclick: () => post({ canvi: 'pick' }) }),
+          $('button', { textContent: anchor ? 'Pick again' : 'Point at something', onclick: () => {
+            if (phone()) closeRail() // the sheet and its scrim would swallow the tap on the page
+            post({ canvi: 'pick' })
+          } }),
           $('span', { className: 'grow' }),
           $('button', { className: 'go', textContent: 'Comment', onclick: async () => {
             if (!box.value.trim()) return
@@ -619,8 +651,12 @@ async function viewer(id) {
   function drawRail() {
     rail.hidden = !railOpen
     rail.classList.toggle('chat', railMode === 'chat')
-    // On a phone the rail is a sheet over the page: the scrim goes behind it, and
-    // a tap there shuts the sheet before it reaches the drawer under it.
+    // On a phone the rail is a sheet over the page: the drawer and the menu go away
+    // first, the scrim goes behind it, and a tap there shuts the sheet.
+    if (railOpen && phone()) {
+      if (!shut) (shut = true), paint()
+      closeMenu()
+    }
     const sheet = railOpen && phone()
     side.parentNode.classList.toggle('sheet-open', sheet)
     shutSheet = sheet ? closeRail : null
