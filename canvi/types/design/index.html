@@ -40,6 +40,11 @@ body { display: grid; grid-template: auto 1fr / 1fr 260px; background: var(--gro
    it, artboards included, which is what makes a wide deck feel like paper. */
 #view.grab, #view.grab .surface, #view.grab .label, #view.grab .note { cursor: grab; }
 #view.panning, #view.panning .surface, #view.panning .label, #view.panning .note { cursor: grabbing; }
+/* A pan, or a held hand, picks nothing up: user-select inherits into every
+   artboard's shadow root, so a hand moving across a deck cannot paint its text
+   blue. A canvas that is not being panned, and an artboard being typed in, both
+   keep their text selectable as before. */
+#view.panning, #view.grab { user-select: none; -webkit-user-select: none; }
 #world { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
 .board { position: absolute; }
 .label { position: absolute; left: 0; bottom: 100%; padding: 0 0 5px; white-space: nowrap; color: var(--muted); font-size: 12px; cursor: move; user-select: none; }

@@ -306,12 +306,29 @@
     })
   }
 
+  // Clearing a selection that a drag started before this one left behind. The
+  // artboards are shadow roots with selections of their own.
+  const unselect = () => {
+    for (const root of [document, ...[...boards.values()].map(b => b.root)])
+      try { root.getSelection?.()?.removeAllRanges?.() } catch {}
+  }
+
+  // drag moves one artboard or one note by its label, or by the note itself.
+  // Like a pan, it must end when its button does, wherever the button is
+  // released: it captures the pointer, it stops on pointercancel, on a lost
+  // capture, on the window losing focus, and on a move whose buttons say the
+  // button is already up. A drag that could not get stuck is what stops the
+  // editor with "drag mode" on until the next click.
   function drag(e, pos, onClick) {
     if (e.button || editing || space) return // space is the canvas's hand, not the artboard's
     e.stopPropagation()
-    const x0 = e.clientX, y0 = e.clientY, ox = finite(pos.x), oy = finite(pos.y)
-    let moved = false
+    e.preventDefault() // a label or a note is dragged, never text-selected
+    const pid = e.pointerId, x0 = e.clientX, y0 = e.clientY, ox = finite(pos.x), oy = finite(pos.y)
+    let moved = false, live = true
+    try { view.setPointerCapture(pid) } catch {}
     const move = m => {
+      if (m.pointerId !== pid) return // another finger, or another mouse, is not this drag
+      if (m.pointerType === 'mouse' && (m.buttons & 1) === 0) return stop() // the button came up unseen
       if (!canEdit || (!moved && Math.hypot(m.clientX - x0, m.clientY - y0) < 4)) return
       if (!moved) undo.push({ index: norm(index) })
       moved = true
@@ -319,13 +336,26 @@
       pos.y = Math.round(oy + (m.clientY - y0) / zoom)
       layout()
     }
-    const up = () => {
+    const up = m => {
+      if (m.pointerId !== pid) return
+      stop()
+      moved ? touch() : onClick()
+    }
+    const stop = () => {
+      if (!live) return
+      live = false
       removeEventListener('pointermove', move)
       removeEventListener('pointerup', up)
-      moved ? touch() : onClick()
+      removeEventListener('pointercancel', up)
+      removeEventListener('lostpointercapture', up)
+      removeEventListener('blur', stop)
+      try { view.releasePointerCapture(pid) } catch {}
     }
     addEventListener('pointermove', move)
     addEventListener('pointerup', up)
+    addEventListener('pointercancel', up)
+    addEventListener('lostpointercapture', up)
+    addEventListener('blur', stop) // a window switched away from must not leave the note stuck to the pointer
   }
 
   const fresh = stem => {
@@ -539,22 +569,67 @@
   // A hand anywhere in the view: the empty background, a middle-button drag, or a
   // left-button drag with space held. The last two start on a slide as well,
   // which is what makes a wide deck feel like paper instead of a form.
+  //
+  // It runs in the capture phase, before a label or a note can turn the same
+  // press into a drag, and it stops the press from doing anything a browser
+  // does with a press of its own: a pan is not a text selection, and the sweep
+  // of a hand across a deck must not paint every slide blue on the way.
+  //
+  // And it always ends: it captures the pointer, so a button released outside
+  // the page still delivers its up; it stops on pointercancel, on a lost
+  // capture and on the window losing focus; it ignores every pointer that is
+  // not the one that started it; and on a move whose buttons no longer hold the
+  // button it started with it ends itself. A pan that cannot be stuck is the
+  // whole point: a hand left on until the next click is the bug this fixes.
+  let stopPan = null // the pan in progress, torn down before another can start
   view.addEventListener('pointerdown', e => {
     const hand = e.button === 1 || (e.button === 0 && space)
-    if (!hand && e.target !== view && e.target !== world) return
-    if (hand) e.preventDefault() // no auto-scroll under the middle button, no text picked up as the hand moves
+    const bg = e.button === 0 && (e.target === view || e.target === world) // a primary press on the empty canvas
+    if (!hand && !bg) return // a right button pans nothing: its menu would swallow the up
+    e.preventDefault()
+    if (hand) e.stopPropagation() // the hand takes precedence over a label or a note under it
+    stopPan?.() // one pan at a time, whatever state the last one was left in
+    const pid = e.pointerId, want = e.button === 1 ? 4 : 1 // the button mask this pan lives on
     const x0 = finite(e.clientX) - finite(px), y0 = finite(e.clientY) - finite(py)
+    let live = true
+    try { view.setPointerCapture(pid) } catch {}
     view.classList.add('panning')
-    const move = m => { panned = Date.now(); px = finite(m.clientX, x0) - x0; py = finite(m.clientY, y0) - y0; layout() }
-    const up = () => {
+    unselect()
+    const move = m => {
+      if (m.pointerId !== pid) return
+      if (m.pointerType === 'mouse' && (m.buttons & want) === 0) return finish() // the up was lost: the buttons are the truth
+      panned = Date.now()
+      px = finite(m.clientX, x0) - x0
+      py = finite(m.clientY, y0) - y0
+      layout()
+    }
+    const finish = () => {
+      if (!live) return
+      live = false
+      if (stopPan === finish) stopPan = null
       removeEventListener('pointermove', move)
       removeEventListener('pointerup', up)
+      removeEventListener('pointercancel', up)
+      removeEventListener('lostpointercapture', up)
+      removeEventListener('blur', finish)
+      try { view.releasePointerCapture(pid) } catch {}
       view.classList.remove('panning')
     }
+    const up = m => m.pointerId === pid && finish()
+    stopPan = finish
     addEventListener('pointermove', move)
     addEventListener('pointerup', up)
+    addEventListener('pointercancel', up)
+    addEventListener('lostpointercapture', up)
+    addEventListener('blur', finish) // a window switched away from must not keep the hand down
     if (!hand) select(null)
-  })
+  }, true)
+  // A press on the background that ends over a link is a pan that began and
+  // ended in one place: no middle-click paste, no link opened behind it.
+  view.addEventListener('auxclick', e => e.button === 1 && e.preventDefault())
+  // A native drag of a link or an image would take the pointer away from the
+  // canvas, and the pan it started would never see its up.
+  view.addEventListener('dragstart', e => e.preventDefault())
   // Two fingers anywhere on the canvas move and scale it, as on a map. While
   // they are down, nothing under them is dragged.
   const fingers = new Map()
