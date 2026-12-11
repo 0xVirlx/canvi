@@ -315,3 +315,227 @@ func TestReplaceKeepsUnchangedProjectFilesOfATypedArtifact(t *testing.T) {
 		t.Errorf("writing the type's own file answered %d, want %d: %s", code, http.StatusBadRequest, out)
 	}
 }
+
+// ---- the endpoints upstream added: the machine list and the chat rail
+
+// A server built as the serve path builds it, behind a reverse proxy that sets
+// Remote-User, so every request below carries its identity the same way a real
+// one does. The machine list is the map serve() starts with, not a nil one.
+func proxyServer(t *testing.T) http.Handler {
+	t.Helper()
+	st, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatalf("opening the store: %v", err)
+	}
+	t.Cleanup(func() { st.Close() })
+	sv := &Server{
+		st:       st,
+		url:      "https://canvi.example.com",
+		addr:     "127.0.0.1:7070",
+		idHeader: "Remote-User",
+		machines: machineList{nodes: map[string]machine{}},
+	}
+	return sv.Handler()
+}
+
+// callAPI is one request through the whole handler: the identity header, the
+// cross-site write check, and an actor header for a node's own writes.
+func callAPI(t *testing.T, h http.Handler, method, target, user, actor string, in any) (int, []byte) {
+	t.Helper()
+	var req *http.Request
+	if in == nil {
+		req = httptest.NewRequest(method, target, nil)
+	} else {
+		body, err := json.Marshal(in)
+		if err != nil {
+			t.Fatalf("building %s %s: %v", method, target, err)
+		}
+		req = httptest.NewRequest(method, target, strings.NewReader(string(body)))
+	}
+	req.Host = "canvi.example.com"
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Canvi", "1") // a write from a client, not from a page elsewhere
+	if user != "" {
+		req.Header.Set("Remote-User", user)
+	}
+	if actor != "" {
+		req.Header.Set("X-Canvi-Actor", actor)
+	}
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, req)
+	return w.Code, w.Body.Bytes()
+}
+
+// A machine names itself only to its owner: the login the proxy says is the one
+// that gets it back in the list, and nobody else sees it there.
+func TestMachinesAreListedOnlyToTheirOwner(t *testing.T) {
+	h := proxyServer(t)
+	beat := func(user, host string) (int, []byte) {
+		t.Helper()
+		return callAPI(t, h, "POST", "/api/machines/heartbeat", user, "", map[string]any{"host": host})
+	}
+	list := func(user string) []machine {
+		t.Helper()
+		code, out := callAPI(t, h, "GET", "/api/machines", user, "", nil)
+		if code != http.StatusOK {
+			t.Fatalf("the list answered %d for %s: %s", code, user, out)
+		}
+		var got []machine
+		if err := json.Unmarshal(out, &got); err != nil {
+			t.Fatalf("the list is not JSON: %v", err)
+		}
+		return got
+	}
+
+	before := time.Now().UTC()
+	if code, out := beat("alice@example.com", "workstation"); code != http.StatusOK {
+		t.Fatalf("alice's heartbeat answered %d: %s", code, out)
+	}
+	if code, out := beat("bob@example.com", "laptop"); code != http.StatusOK {
+		t.Fatalf("bob's heartbeat answered %d: %s", code, out)
+	}
+
+	alice := list("alice@example.com")
+	if len(alice) != 1 || alice[0].Host != "workstation" {
+		t.Fatalf("alice sees %v, want her own workstation alone", alice)
+	}
+	if alice[0].Seen.Before(before) || time.Since(alice[0].Seen) > time.Minute {
+		t.Errorf("the machine was seen at %s, want the moment it said so", alice[0].Seen)
+	}
+	if bob := list("bob@example.com"); len(bob) != 1 || bob[0].Host != "laptop" {
+		t.Fatalf("bob sees %v, want his own laptop alone", bob)
+	}
+
+	// The identity is the proxy's header, so none of it works without one, and a
+	// host is one plain name or the heartbeat is refused.
+	if code, _ := beat("", "workstation"); code != http.StatusUnauthorized {
+		t.Errorf("a heartbeat with no identity answered %d, want %d", code, http.StatusUnauthorized)
+	}
+	if code, _ := callAPI(t, h, "GET", "/api/machines", "", "", nil); code != http.StatusUnauthorized {
+		t.Errorf("the list with no identity answered %d, want %d", code, http.StatusUnauthorized)
+	}
+	for _, host := range []string{"two words", "-flag", "a/b", ""} {
+		if code, _ := beat("alice@example.com", host); code != http.StatusBadRequest {
+			t.Errorf("a heartbeat naming %q answered %d, want %d", host, code, http.StatusBadRequest)
+		}
+	}
+	if got := list("alice@example.com"); len(got) != 1 {
+		t.Errorf("a refused heartbeat changed alice's list: %v", got)
+	}
+}
+
+// chatWith is one owner's session with one machine, as the shell writes it.
+func chatWith(login, host, text string) map[string]any {
+	return map[string]any{
+		"host": host, "owner": login, "title": "Ask about this",
+		"agent": "requested",
+		"msgs":  []any{map[string]any{"by": login, "text": text, "time": time.Now().UTC().Format(time.RFC3339Nano)}},
+	}
+}
+
+func newArtifact(t *testing.T, h http.Handler, owner string) string {
+	t.Helper()
+	code, out := callAPI(t, h, "POST", "/api/a", owner, "", map[string]any{"title": "Notes"})
+	if code != http.StatusOK {
+		t.Fatalf("publishing answered %d: %s", code, out)
+	}
+	var made struct{ Artifact view }
+	if err := json.Unmarshal(out, &made); err != nil {
+		t.Fatalf("the answer is not JSON: %v", err)
+	}
+	return made.Artifact.ID
+}
+
+func listedChats(t *testing.T, h http.Handler, id, login string) (int, []Doc) {
+	t.Helper()
+	code, out := callAPI(t, h, "GET", "/api/a/"+id+"/chat/", login, "", nil)
+	if code != http.StatusOK {
+		return code, nil
+	}
+	var docs []Doc
+	if err := json.Unmarshal(out, &docs); err != nil {
+		t.Fatalf("the chat list is not JSON: %v", err)
+	}
+	return code, docs
+}
+
+// A chat is its owner's alone, even behind a role that may write everything
+// else: an editor of the artifact reads no chat, and cannot reach the document
+// the rail would have shown either.
+func TestChatIsVisibleOnlyToItsOwner(t *testing.T) {
+	const alice, bob = "alice@example.com", "bob@example.com"
+	h := proxyServer(t)
+	id := newArtifact(t, h, alice)
+
+	code, out := callAPI(t, h, "PUT", "/api/a/"+id+"/d/_chats/s1", alice, "", chatWith(alice, "workstation", "What is on this page?"))
+	if code != http.StatusOK {
+		t.Fatalf("starting a chat answered %d: %s", code, out)
+	}
+	if code, docs := listedChats(t, h, id, alice); code != http.StatusOK || len(docs) != 1 {
+		t.Fatalf("the owner's rail answered %d with %d chats, want one: %s", code, len(docs), out)
+	}
+
+	// Bob is an editor of the artifact and still sees no chat of alice's.
+	if code, out := callAPI(t, h, "PATCH", "/api/a/"+id, alice, "", map[string]any{"grants": map[string]any{bob: "edit"}}); code != http.StatusOK {
+		t.Fatalf("sharing the artifact with bob answered %d: %s", code, out)
+	}
+	if code, docs := listedChats(t, h, id, bob); code != http.StatusOK || len(docs) != 0 {
+		t.Errorf("bob's rail answered %d with %v, want no chats", code, docs)
+	}
+	if code, out := callAPI(t, h, "GET", "/api/a/"+id+"/d/_chats/s1", bob, "", nil); code != http.StatusNotFound {
+		t.Errorf("bob read alice's chat document: %d %s, want %d", code, out, http.StatusNotFound)
+	}
+	if code, out := callAPI(t, h, "GET", "/api/a/"+id+"/d/_chats/", bob, "", nil); code != http.StatusOK || strings.TrimSpace(string(out)) != "[]" && strings.TrimSpace(string(out)) != "null" {
+		t.Errorf("bob's _chats listing answered %d: %s, want an empty list", code, out)
+	}
+	// He cannot answer for her either: ownership never moves.
+	if code, _ := callAPI(t, h, "PUT", "/api/a/"+id+"/d/_chats/s1", bob, "", chatWith(bob, "workstation", "hijacked")); code != http.StatusBadRequest {
+		t.Errorf("bob rewrote alice's chat: %d, want %d", code, http.StatusBadRequest)
+	}
+	// The identity header is the only door, as it is for every other route.
+	if code, _ := callAPI(t, h, "GET", "/api/a/"+id+"/chat/", "", "", nil); code != http.StatusUnauthorized {
+		t.Errorf("the rail with no identity answered %d, want %d", code, http.StatusUnauthorized)
+	}
+	if code, docs := listedChats(t, h, id, alice); code != http.StatusOK || len(docs) != 1 {
+		t.Errorf("alice's own rail answered %d with %d chats, want one", code, len(docs))
+	}
+}
+
+// The node that opens a chat records the T3 thread it did it in. A delegated
+// thread's id percent-encodes its parents' and runs past the length a plain
+// name has, which is why the name here is the widened one upstream's chat.go
+// is checked against.
+func TestChatRecordsADelegatedThreadID(t *testing.T) {
+	const alice = "alice@example.com"
+	h := proxyServer(t)
+	id := newArtifact(t, h, alice)
+	actor := `{"host":"workstation"}` // the node's own machine, with no thread yet
+
+	// One message, sent once: a chat only grows, so every write below repeats it
+	// unchanged and moves nothing but the thread the session was opened in.
+	msg := map[string]any{"by": alice, "text": "Open a session for me", "time": time.Now().UTC().Format(time.RFC3339Nano)}
+	chat := func() map[string]any {
+		return map[string]any{"host": "workstation", "owner": alice, "title": "Ask about this", "agent": "requested", "msgs": []any{msg}}
+	}
+	if code, out := callAPI(t, h, "PUT", "/api/a/"+id+"/d/_chats/s1", alice, "", chat()); code != http.StatusOK {
+		t.Fatalf("starting a chat answered %d: %s", code, out)
+	}
+	thread := "thread:delegated-task:command%3Amcp%3A" + strings.Repeat("x", 200)
+	delivered := chat()
+	delivered["thread"], delivered["agent"] = thread, "delivered"
+	code, out := callAPI(t, h, "PUT", "/api/a/"+id+"/d/_chats/s1", alice, actor, delivered)
+	if code != http.StatusOK {
+		t.Fatalf("the node recording a %d-character delegated thread answered %d: %s", len(thread), code, out)
+	}
+	if _, docs := listedChats(t, h, id, alice); len(docs) != 1 || !strings.Contains(string(docs[0].Data), thread) {
+		t.Errorf("the chat does not hold the thread it was opened in: %v", docs)
+	}
+	// Anything that is not one plain name is still refused.
+	for _, bad := range []string{"thread:../etc", "-flag", "two words", strings.Repeat("x", 257)} {
+		next := chat()
+		next["thread"], next["agent"] = bad, "delivered"
+		if code, _ := callAPI(t, h, "PUT", "/api/a/"+id+"/d/_chats/s1", alice, actor, next); code != http.StatusBadRequest {
+			t.Errorf("a chat recorded the thread %q: %d, want %d", bad, code, http.StatusBadRequest)
+		}
+	}
+}
