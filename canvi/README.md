@@ -116,13 +116,16 @@ in the instructions file the harness reads at the start of each session
   Provider and model apply together; use ids from that machine's T3 settings.
 - An agent in a T3 thread runs `canvi publish`. The command reads
   `T3CODE_THREAD_ID` and records (machine, thread, who published) on the
-  artifact.
+  artifact. `CANVI_THREAD_ID` wins over it, so a harness that already names its
+  thread can pass it through.
 - The agent opens the URL beside the thread with T3's `preview_open`.
 - A person comments in the viewer and presses **Send to agent**.
 - `canvi node` on the machine that published sees the event and runs
   `t3 thread send <thread> -`, so the comment is that thread's next turn. It
   delivers only to threads its own person published from, tries three times,
   and marks the thread if T3 could not be reached so it can be sent again.
+  `--deliver-cmd PATH` (or `CANVI_DELIVER_CMD`) delivers through a command of
+  your own instead, run directly and never through a shell.
 - The agent changes the page, replies, resolves. The open page updates itself.
 
 Any other harness works the same way up to the last step: without a T3 thread

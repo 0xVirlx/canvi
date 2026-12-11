@@ -7,11 +7,20 @@
 > authors, Sybil Solutions. Everything good here is theirs; this fork only adds
 > the changes described below.
 >
-> This fork adds an opt-in way to run Canvi as a container behind a reverse
-> proxy you already have (such as Caddy) instead of `tailscale serve`, plus
-> storage maintenance, agent-delivery and thread-ID changes, and CI. Every
-> default is unchanged. For the canonical project, up-to-date releases and the
-> authoritative docs, go to
+> Synced with `upstream/main` through
+> [`d60390e`](https://github.com/sybil-solutions/canvi/commit/d60390e5ec738a1cc60ec40be32b0fd74fb921e4),
+> which brings PRs [#14](https://github.com/sybil-solutions/canvi/pull/14),
+> [#15](https://github.com/sybil-solutions/canvi/pull/15) and
+> [#16](https://github.com/sybil-solutions/canvi/pull/16): Machine Chat, static
+> site publishing, fleet backups, and the richer Sheet and Doc editors.
+>
+> On top of that this fork adds an opt-in way to run Canvi as a container behind
+> a reverse proxy you already have (such as Caddy) instead of `tailscale serve`,
+> plus storage maintenance, agent-delivery and thread-ID changes, CI and Go unit
+> tests. It also does a pass on the phone layout, on the Slides and design canvas
+> navigation, and on the smaller things that make Sheet, Whiteboard, Doc and the
+> shell behave the way a person expects. Every default is unchanged. For the
+> canonical project, up-to-date releases and the authoritative docs, go to
 > [sybil-solutions/canvi](https://github.com/sybil-solutions/canvi). How the
 > container deployment works is in [`deploy/README.md`](deploy/README.md).
 
@@ -20,6 +29,8 @@
 Nothing here changes what Canvi does out of the box: with no new flag and no new
 environment variable, `serve`, `node`, publishing and delivery behave exactly as
 upstream does.
+
+### Operations, deployment and storage
 
 - **Reverse proxy, opt-in.** `serve --trust-proxy [--identity-header NAME]`
   widens the listening address to something other than loopback and takes the
@@ -58,18 +69,140 @@ upstream does.
   itself owns are skipped when they did not change, since they arrive from the
   type's layer rather than from the version. Writing a type-owned file with
   different content is still refused with 400.
-- **A phone layout and a lightweight PWA, in `canvi/web/` and `canvi/types/`.**
-  Safe-area insets and `100dvh`, a sidebar drawer with a tap-away backdrop, a
-  search field and touch targets a thumb can hit, fluid gallery cards whose
-  previews are scaled from their measured width, and comments and the chat rail
-  as one bottom sheet with its own close: opening either replaces the other, and
-  the same backdrop shuts whichever is open. `/_/manifest.webmanifest` and
-  `/_/icon.svg` let a phone keep it on its home screen. The desktop layout is
-  unchanged.
-- **Almost untouched, so `upstream/main` keeps merging cleanly.**
-  `.github/workflows/release.yml` is upstream's, byte for byte. Of `canvi/web/`
-  and `canvi/types/` only what the phone layout above needed has moved, so a
-  conflict there is small and expected.
+- **Go unit tests.** [`canvi/server_test.go`](canvi/server_test.go) and
+  [`canvi/store_test.go`](canvi/store_test.go) add 21 unit tests to the 60
+  end-to-end ones: they cover the names a thread may carry, a store that closes
+  its streams before it shuts, the GC sweep and its cutoff, the reverse-proxy
+  identity header, `--replace` on a typed artifact, and the machine list and chat
+  rail behind that header.
+
+### Mobile and the PWA
+
+- **Safe-area insets and `100dvh`.** `viewport-fit=cover` in every editor page,
+  so a notch, a home indicator and a phone's shifting toolbars no longer cover
+  the edge of a toolbar, the last row of a sheet or a composer.
+- **On the home screen.** `/_/manifest.webmanifest` and `/_/icon.svg` let a phone
+  keep Canvi as a standalone app with the right theme colour, and the icon
+  replaced a blank `data:` favicon.
+- **A one-row mobile top bar**, with **Save**, **Move** and **Export** as
+  expandable popovers inside the `...` menu rather than a bar that scrolls
+  sideways.
+- **One drawer or one sheet at a time.** The sidebar drawer and the
+  Chat/Comments bottom sheet replace each other, and the scrim starts below the
+  top bar so the bar stays reachable. A tap on the scrim, or `Escape`, closes
+  whichever is open, and a dialog keeps its own `Escape`.
+- **Orientation and resize keep up.** Turning the phone, or resizing the window,
+  redraws the rail and re-fits the sidebar.
+- **Commenting stays non-blocking.** "Point at something" on a phone no longer
+  takes over the page.
+- **A sticky Chat header and composer**, with safe-area padding at the bottom, so
+  the field is still there on a long conversation.
+- **No iOS Safari auto-zoom.** Every field is at least `16px`, which is the only
+  way Safari stops zooming in on focus.
+- **An unread badge on `...`**, so a reply that arrives while the sheet is shut
+  is not missed.
+- **Dialogs fit a 360px screen**, buttons and all.
+
+### Slides and the design canvas: navigation and reliability
+
+- **Geometry that cannot go `NaN`.** `fit()`, `layout()` and `zoomBy()` are
+  defensive about a missing or malformed number, and the old form of a `notes`
+  entry (a bare object) is recovered rather than drawn from as `undefined`. One
+  bad value used to leave a canvas blank and unrecoverable until reload.
+- **A stepper on a wide screen too.** `‹ 1 / N ›` steps through artboards and
+  slides on desktop as well as on a phone, the number opens a jump list of every
+  artboard by number and title (clamped to the viewport, so the bar's own sideways
+  scrolling cannot clip it), and `←`/`→`/`PageUp`/`PageDown` step with `0` for
+  Fit.
+- **Panning that feels like paper.** `Shift+wheel` pans sideways, and `Space+drag`
+  or the middle button grabs the canvas from anywhere in it, artboards included.
+- **A drag always ends.** Pointer capture with `cancel`, `blur` and `buttons`
+  guards, plus `user-select: none` while panning or dragging, so a pan across a
+  deck no longer paints its text blue, and no drag is left stuck when the pointer
+  leaves the window or the button is released elsewhere.
+- **Zoom where the cursor is.** `Ctrl+wheel` pivots on the pointer rather than on
+  the origin of the canvas.
+- **Undo that goes both ways.** Redo on `Ctrl+Shift+Z` or `Ctrl+Y`, and undo
+  capped at 50 steps so a long session cannot grow without bound.
+- **Cheap to leave open.** The selection outline is drawn on demand instead of a
+  sixty-times-a-second animation frame, and a pan is a transform rather than a
+  full redraw.
+- **Two ways out of losing work.** A `beforeunload` guard when edits are unsaved,
+  and an upload that reports what failed instead of appearing to have worked.
+
+### Sheet, Whiteboard, Doc and the shell
+
+**Sheet**
+
+- Type directly in a cell: it is `contenteditable="plaintext-only"`, so what
+  arrives is text and never markup.
+- Column headers stay pinned below `#tools` and follow the page's real height.
+- A drag paints the sheet's own range with pointer capture, and the browser's
+  native blue text selection is suppressed, so a range is a range and not a
+  highlight.
+- `#fx` reverts on `Escape` and commits on blur, which is how a formula bar is
+  supposed to behave.
+- CSV downloads reliably, and an imported CSV is validated first and says what it
+  kept or refused.
+
+**Whiteboard**
+
+- Drags and pans use pointer capture with `cancel`, `blur` and `buttons` guards,
+  so a shape cannot be left following a pointer nobody is holding.
+- `Ctrl+wheel` zooms on the cursor, and `fit()`/`zoomBy()` keep every number
+  finite.
+- A `ResizeObserver` redraws on a real size change, `Shift+wheel` pans sideways,
+  `Space+drag` or the middle button pans, and `Backspace` inside an input or a
+  select stays the browser's.
+
+**Doc**
+
+- An upload shows its status, and a failed write leaves no broken media behind.
+- A revert that changes nothing says so, instead of leaving "Unsaved changes" up.
+- A save that keeps colliding gives up after five attempts and keeps the writing,
+  rather than looping forever.
+- `selectedMedia` is cleared when a remote pull replaces the document, so the next
+  action cannot address media that is no longer there.
+- A `beforeunload` guard covers unsaved edits, and the `/` menu is clamped to the
+  viewport.
+
+**The shell**
+
+- A live redraw keeps what is being typed: the Chat composer, Comment drafts and
+  every Reply input keep their text, their focus and their caret across an SSE
+  event.
+- Chat scrolls to the bottom as it fills, unless the reader has scrolled up.
+- A form cannot be sent twice: the button says `Sending…` until the answer comes
+  back.
+- `Ctrl/⌘+Enter` sends a comment; `Enter` sends a reply.
+- A redraw waits while a menu or a select is open, instead of closing it under
+  the pointer, and flushes when it is free again.
+- `copyText()` falls back where the clipboard API is not there, and a button says
+  `Copied` only when it did.
+- The sidebar keeps its scroll position and the Share field keeps its value
+  across a redraw.
+- A rename or a share that fails says so, instead of looking like it worked.
+
+### What is intentionally untouched
+
+- **No external dependencies.** [`canvi/go.mod`](canvi/go.mod) is still the
+  standard library only, on Go 1.25.
+- **The same data on disk.** The store is unchanged — `key`, `blobs/`,
+  `events.jsonl` and `a/` in the data folder, in the same layout — so this fork is
+  a drop-in replacement for an upstream install in either direction, with no
+  migration and nothing to convert.
+- **The same default command line and API.** Every flag and environment variable
+  this fork adds is opt-in, and with none of them set the command line, the HTTP
+  API and the delivery path are upstream's.
+- **Upstream files, byte for byte.** `.github/workflows/release.yml`,
+  `install.sh`, `deploy.sh`, `canvi/chat.go`, `canvi/export.go`, `canvi/site.go`,
+  `canvi/backup.go`, `canvi/skills/` and `canvi/web/kit.css` are untouched, which
+  is what keeps a merge with `upstream/main` small.
+- **Where the changes are.** `canvi/server.go`, `canvi/cli.go`, `canvi/store.go`,
+  `canvi/web/{shell.js, style.css, index.html, manifest.webmanifest, icon.svg}`,
+  `canvi/types/{design, sheet, whiteboard, doc}/`, `deploy/`, `Dockerfile` and
+  `.github/workflows/ci.yml`, plus the two `*_test.go` files. A conflict, when one
+  comes, will be in one of those.
 
 A canvas for your tailnet. Agents publish pages, reports, design canvases,
 decks, documents, sheets and whiteboards with one command. People open the
@@ -182,6 +315,7 @@ To try it on one machine with no tailnet, give it a stand-in identity:
 | `canvi chat ls\|reply ID SESSION` | read a machine chat or answer from its agent |
 | `canvi comment ls\|add\|reply\|resolve\|send ID` | read and answer comment threads |
 | `canvi events`, `canvi node`, `canvi doctor`, `canvi skill` | follow changes, deliver comments, check the setup, print the skill |
+| `canvi gc [--data DIR] [--dry-run] [--min-age 1h]` | remove blobs no version names; safe while serving |
 
 `canvi` alone prints the full list.
 
@@ -202,6 +336,9 @@ The short version, with the detail in
 
 - The server listens only on loopback and takes identity only from the header
   `tailscale serve` sets. No passwords, cookies or keys exist to leak.
+  `--trust-proxy` is the one way to move that boundary: it widens the address and
+  trusts the identity header your own proxy sets, so whoever can reach the port
+  is whoever the proxy says they are.
 - Private by default. What you were not given answers 404.
 - A published page runs in a sandbox with no origin. Its only way out is a
   message to the viewer, which allows what that version declared and nothing
@@ -237,4 +374,7 @@ the `t3` command is replaced by a stub.
   [`canvi/README.md`](canvi/README.md) explains how it is put together.
 - [`install.sh`](install.sh) sets one machine up; [`deploy.sh`](deploy.sh)
   builds from a checkout and does the same on a list of machines.
+- [`Dockerfile`](Dockerfile) and [`deploy/`](deploy/) are this fork's container
+  deployment: a compose file, a Caddy snippet and a guide, for running behind a
+  reverse proxy you already have.
 - [`canvi/skills/`](canvi/skills/) holds the two skills.
