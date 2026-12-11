@@ -6,6 +6,10 @@ session that published. One binary, one folder of data, no dependencies.
 
     canvi publish report.html        ->  https://canvi.<tailnet>.ts.net/a/k3f9x2…
 
+Who a request is comes from the identity header it arrives with: `tailscale
+serve` sets it on a tailnet, and `serve --trust-proxy` lets your own reverse
+proxy set it instead. Neither mode needs accounts.
+
 ## How it is put together
 
 Nine things, and everything else is made of them:
@@ -60,16 +64,24 @@ shows. The gallery asks for fifty.
 
     go build -o canvi .                       # Go 1.25+, standard library only
 
-On the machine that will host it:
+On the machine that will host it, with `tailscale serve` in front:
 
     canvi serve --url https://HOST.TAILNET.ts.net:8443        # listens on 127.0.0.1:7070
     tailscale serve --bg --https=8443 http://127.0.0.1:7070
 
+Behind a reverse proxy you already have, with no Tailscale in the path:
+
+    canvi serve --url https://canvi.example.com --addr 0.0.0.0:7070 \
+      --trust-proxy --identity-header Remote-User
+
+[`../deploy/README.md`](../deploy/README.md) runs exactly that in a container,
+with the proxy snippet, the DNS record and a smoke test.
+
 [`../install.sh`](../install.sh) does all of this and what follows, for one
-machine: `install.sh server` on the host, `install.sh URL` on every other. It
-fetches the build for the machine, installs the skills and the canvas rule in
-every agent harness it finds, and runs `canvi` and `canvi node` as user
-services. What it does by hand is below.
+machine: `install.sh server` on a tailnet host (that is the `tailscale serve`
+path), `install.sh URL` on every other. It fetches the build for the machine,
+installs the skills and the canvas rule in every agent harness it finds, and
+runs `canvi` and `canvi node` as user services. What it does by hand is below.
 
 Data lives in `~/.local/share/canvi`. On a configured fleet, `canvi backup`
 replicates timestamped archives to every machine (keeps ten per machine), with
