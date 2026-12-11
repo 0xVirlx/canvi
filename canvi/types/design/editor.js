@@ -19,9 +19,61 @@
   const view = document.getElementById('view'), world = document.getElementById('world')
   const panel = document.getElementById('panel'), pickBox = document.getElementById('pick'), statusEl = document.getElementById('status')
   const bar = document.getElementById('bar'), mPrev = document.getElementById('m-prev'), mNext = document.getElementById('m-next'), mPos = document.getElementById('m-pos')
-  const mMore = document.getElementById('m-more'), mMenu = document.getElementById('m-menu'), mStatus = document.getElementById('m-status')
+  const mMore = document.getElementById('m-more'), mMenu = document.getElementById('m-menu'), mStatus = document.getElementById('m-status'), mList = document.getElementById('m-list')
   const me = await user.me(), canEdit = me.canEdit
   const norm = o => JSON.stringify(o, null, 1)
+
+  // Geometry in canvas.json is data, not a promise. A file written by hand or by
+  // an agent can leave a field out, write a number as text, or put a single note
+  // where the map of notes belongs (the deck this was found on does exactly
+  // that). Every value the view measures is coerced here first, so no file can
+  // turn a position, a size or the zoom into NaN.
+  const finite = (v, d = 0) => { const n = typeof v === 'string' && !v.trim() ? NaN : Number(v); return Number.isFinite(n) ? n : d }
+  const NOTE_W = 220, MIN_ZOOM = 0.02, MAX_ZOOM = 4 // 0.02 shows a forty-slide deck whole on a phone
+  const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, finite(v, lo)))
+
+  const cleanBoard = f => {
+    const o = f && typeof f === 'object' ? f : {}, out = { ...o }
+    out.x = finite(o.x)
+    out.y = finite(o.y)
+    out.w = Math.max(1, finite(o.w, deck ? 1280 : 640))
+    out.h = Math.max(1, finite(o.h, deck ? 720 : 400))
+    if (o.title != null) out.title = String(o.title)
+    return out
+  }
+  const cleanNote = n => {
+    const o = n && typeof n === 'object' ? n : {}, out = { ...o }
+    out.x = finite(o.x)
+    out.y = finite(o.y)
+    out.w = Math.max(1, finite(o.w, NOTE_W))
+    out.s = Math.max(0.01, finite(o.s, 1))
+    out.text = o.text == null ? '' : String(o.text)
+    return out
+  }
+  // A map of notes keyed by an id. Read leniently: when none of its values is an
+  // object, the whole thing is one note written in the map's place and is kept
+  // as n1; a value that is not a note at all is dropped.
+  const cleanNotes = notes => {
+    if (!notes || typeof notes !== 'object' || Array.isArray(notes)) return {}
+    const flat = k => !notes[k] || typeof notes[k] !== 'object' || Array.isArray(notes[k])
+    if (Object.keys(notes).length && Object.keys(notes).every(flat)) return { n1: cleanNote(notes) }
+    const out = {}
+    for (const [id, n] of Object.entries(notes)) if (!flat(id)) out[id] = cleanNote(n)
+    return out
+  }
+  // A whole index, with every artboard and note in it safe to measure, and an
+  // order that holds each artboard exactly once.
+  const clean = index => {
+    const src = index && typeof index === 'object' ? index : {}, boards = {}, order = []
+    for (const [name, f] of Object.entries(src.boards && typeof src.boards === 'object' ? src.boards : {}))
+      if (typeof name === 'string' && name) boards[name] = cleanBoard(f)
+    for (const name of Array.isArray(src.order) ? src.order : []) if (boards[name] && !order.includes(name)) order.push(name)
+    for (const name of Object.keys(boards)) if (!order.includes(name)) order.push(name)
+    return { ...src, title: src.title == null ? '' : String(src.title), boards, order, notes: cleanNotes(src.notes) }
+  }
+  // Fixes the object the editor already holds, rather than a copy of it: a panel
+  // field writes into that object, and it must not be thrown away by a layout.
+  const inPlace = (o, fix) => Object.assign(o && typeof o === 'object' ? o : {}, fix(o))
   const text = path => fetch(path, { cache: 'no-store' }).then(r => (r.ok ? r.text() : null))
   const status = s => ((statusEl.textContent = s), (mStatus.textContent = s))
   const BASE = ':host{display:block;background:#fff;color:#111;font:16px/1.4 system-ui,sans-serif;text-align:left;overflow:hidden}'
@@ -34,7 +86,8 @@
   const removed = new Set()
   let sel = null, selBoard = null, selNote = null, editing = null
   let deck = false, zoom = 1, px = 60, py = 80, undo = [], timer
-  let at = 0 // which artboard the phone stepper is on, as an index into order
+  let at = 0 // which artboard the stepper is on, as an index into order
+  let space = false, panned = 0 // space held grabs the canvas; panned remembers when a drag was a pan
 
   // ---- files <-> DOM
 
@@ -46,7 +99,7 @@
     let b = boards.get(name)
     if (!b) {
       b = { name: $('span'), host: $('div', { className: 'surface' }), rev: 0 }
-      b.label = $('div', { className: 'label' }, b.name, $('button', { className: 'go', title: 'Play from here', ariaLabel: 'Play from here', onpointerdown: e => e.stopPropagation(), onclick: () => playFrom(name), innerHTML: PLAY }))
+      b.label = $('div', { className: 'label' }, b.name, $('button', { className: 'go', title: 'Play from here', ariaLabel: 'Play from here', onpointerdown: e => !space && e.stopPropagation(), onclick: () => !space && playFrom(name), innerHTML: PLAY }))
       b.el = $('div', { className: 'board' }, b.label, b.host)
       b.root = b.host.attachShadow({ mode: 'open' })
       world.append(b.el)
@@ -79,22 +132,29 @@
 
   function layout() {
     for (const [name, b] of boards) {
-      const f = index.boards[name]
-      if (!f) { b.el.remove(); boards.delete(name); continue }
-      Object.assign(b.el.style, { left: f.x + 'px', top: f.y + 'px', zIndex: index.order.indexOf(name) })
-      Object.assign(b.host.style, { width: f.w + 'px', height: f.h + 'px' })
+      if (!index.boards[name]) { b.el.remove(); boards.delete(name); continue }
+      const f = inPlace((index.boards[name] = index.boards[name] || {}), cleanBoard)
+      const { x, y, w, h } = f
+      Object.assign(b.el.style, { left: x + 'px', top: y + 'px', zIndex: index.order.indexOf(name) })
+      Object.assign(b.host.style, { width: w + 'px', height: h + 'px' })
       b.name.textContent = f.title || name.replace(/(\.dc)?\.html$/, '')
-      b.el.classList.toggle('tiny', f.w * zoom < TINY) // too small on screen to hold a name
+      b.el.classList.toggle('tiny', w * zoom < TINY) // too small on screen to hold a name
     }
     world.querySelectorAll('.note').forEach(n => n.remove())
-    for (const [id, n] of Object.entries(index.notes)) {
+    for (const id of Object.keys(index.notes)) {
+      const n = inPlace((index.notes[id] = index.notes[id] || {}), cleanNote)
       const el = $('div', { className: 'note ' + (n.kind === 'title1' ? 'title1' : 'sticky ' + (n.fill || 'yellow')), textContent: n.text })
-      Object.assign(el.style, { left: n.x + 'px', top: n.y + 'px', width: n.kind === 'title1' ? '' : (n.w || 220) + 'px', transform: `scale(${n.s || 1})` })
+      Object.assign(el.style, { left: n.x + 'px', top: n.y + 'px', width: n.kind === 'title1' ? '' : n.w + 'px', transform: `scale(${n.s})` })
       el.onpointerdown = e => drag(e, n, () => select(null, null, id))
       el.ondblclick = () => canEdit && type(el, () => change(() => (n.text = el.innerText)))
       el.dataset.id = id
       world.append(el)
     }
+    // What the toolbar reads is the zoom the view has, coerced and clamped here,
+    // so it can never say NaN%, 0% or a negative at any point in a session.
+    zoom = clamp(zoom, MIN_ZOOM, MAX_ZOOM)
+    px = finite(px)
+    py = finite(py)
     world.style.transform = `translate(${px}px,${py}px) scale(${zoom})`
     world.style.setProperty('--z', zoom) // labels keep their size on screen at any zoom
     document.getElementById('zoom').textContent = Math.round(zoom * 100) + '%'
@@ -106,8 +166,8 @@
     const info = await art.info()
     version = info.version
     deck = info.type === 'slides' // a deck is a canvas whose artboards are slides, in order
-    index = { title: info.title, boards: {}, order: [], notes: {}, ...JSON.parse((await text('canvas.json')) || '{}') }
-    index.order = [...new Set([...index.order, ...Object.keys(index.boards)])].filter(n => index.boards[n])
+    index = clean({ title: info.title, boards: {}, order: [], notes: {}, ...JSON.parse((await text('canvas.json')) || '{}') })
+    if (!index.title) index.title = info.title
     base = norm(index)
     await Promise.all(index.order.map(async name => (mount(name, (await text(name)) || BLANK).hash = info.files['project/' + name]?.hash)))
     layout()
@@ -170,7 +230,7 @@
   // on both sides keeps theirs in place with mine saved beside it. The index
   // merges by key against the last common version.
   async function merge() {
-    const info = await art.info(), theirs = { boards: {}, order: [], notes: {}, ...JSON.parse((await text('canvas.json')) || '{}') }, was = JSON.parse(base)
+    const info = await art.info(), theirs = clean({ boards: {}, order: [], notes: {}, ...JSON.parse((await text('canvas.json')) || '{}') }), was = JSON.parse(base)
     for (const part of ['boards', 'notes']) {
       const out = { ...theirs[part] }
       for (const k of new Set([...Object.keys(index[part]), ...Object.keys(was[part] || {})])) {
@@ -180,7 +240,7 @@
       index[part] = out
     }
     if (index.title === was.title) index.title = theirs.title
-    index.order = [...new Set([...theirs.order, ...index.order, ...Object.keys(index.boards)])].filter(n => index.boards[n])
+    index = clean({ ...index, order: [...theirs.order, ...index.order] })
     base = norm({ ...index, ...theirs })
     for (const name of [...index.order]) {
       const b = boards.get(name), hash = info.files['project/' + name]?.hash
@@ -236,7 +296,7 @@
       const path = e.composedPath(), el = path[0].nodeType === 1 ? path[0] : path[1]
       const link = path.find(n => n.tagName === 'A')?.getAttribute('href')
       if (!canEdit) return void playFrom(name) // a viewer clicks a wireframe to play it
-      if (editing !== el) select(el === b.host ? null : el, name)
+      if (Date.now() - panned > 200 && editing !== el) select(el === b.host ? null : el, name) // the click a pan leaves behind is not a selection
     })
     b.host.addEventListener('dblclick', e => {
       const el = e.composedPath()[0]
@@ -247,9 +307,9 @@
   }
 
   function drag(e, pos, onClick) {
-    if (e.button || editing) return
+    if (e.button || editing || space) return // space is the canvas's hand, not the artboard's
     e.stopPropagation()
-    const x0 = e.clientX, y0 = e.clientY, ox = pos.x, oy = pos.y
+    const x0 = e.clientX, y0 = e.clientY, ox = finite(pos.x), oy = finite(pos.y)
     let moved = false
     const move = m => {
       if (!canEdit || (!moved && Math.hypot(m.clientX - x0, m.clientY - y0) < 4)) return
@@ -274,8 +334,8 @@
     return name
   }
   function addBoard() {
-    const right = Math.max(0, ...Object.values(index.boards).map(f => f.x + f.w + 80))
-    const name = fresh(deck ? 'Slide' : 'Board'), like = index.boards[selBoard || index.order.at(-1)] || (deck ? { w: 1280, h: 720 } : { w: 640, h: 400 })
+    const right = Math.max(0, ...Object.values(index.boards).map(f => { const b = cleanBoard(f); return b.x + b.w + 80 }))
+    const name = fresh(deck ? 'Slide' : 'Board'), like = cleanBoard(index.boards[selBoard || index.order.at(-1)] || {})
     change(() => {
       index.boards[name] = { x: right, y: 0, w: like.w, h: like.h }
       index.order.push(name)
@@ -356,7 +416,7 @@
         $('p', { textContent: 'Double-click the note to edit its text.' }), button('Delete note', del))
     } else {
       kids.push($('h4', { textContent: 'Canvas' }), field('Title', index.title, v => change(() => (index.title = v))),
-        $('p', { textContent: 'Click an element to select it, double-click to edit its text. Drag an artboard by its name. Scroll to pan, Ctrl+scroll or two fingers to zoom.' }))
+        $('p', { textContent: 'Click an element to select it, double-click to edit its text. Drag an artboard by its name. Scroll to pan, Shift+scroll to go sideways, Space+drag or the middle button to pan from anywhere, Ctrl+scroll or two fingers to zoom. ← and → step through the artboards, 0 shows them all.' }))
     }
     if (canEdit && selBoard) kids.push($('h4', { textContent: 'Add' }), $('div', { className: 'row' },
       button('Text', () => insert('<p style="margin: 0">Text</p>')),
@@ -384,35 +444,66 @@
   // ---- view: pan, zoom, keys
 
   function fit(names = index.order) {
-    const fs = names.map(n => index.boards[n]).filter(Boolean)
-    if (names === index.order) for (const n of Object.values(index.notes)) fs.push({ x: n.x, y: n.y, w: (n.kind ? n.text.length * 40 : n.w || 220) * (n.s || 1), h: (n.kind ? 72 : 120) * (n.s || 1) })
+    const fs = names.map(n => index.boards[n]).filter(Boolean).map(cleanBoard)
+    if (names === index.order) for (const n of Object.values(index.notes)) {
+      const note = cleanNote(n) // never measured raw: a note's text and scale are data too
+      fs.push({ x: note.x, y: note.y, w: (note.kind ? note.text.length * 40 : note.w) * note.s, h: (note.kind ? 72 : 120) * note.s })
+    }
     if (!fs.length) return
     const x0 = Math.min(...fs.map(f => f.x)), y0 = Math.min(...fs.map(f => f.y)) - 30
     const x1 = Math.max(...fs.map(f => f.x + f.w)), y1 = Math.max(...fs.map(f => f.y + f.h))
     const pad = view.clientWidth <= 720 ? 24 : 80
-    zoom = Math.min(1, (view.clientWidth - pad) / (x1 - x0), (view.clientHeight - pad) / (y1 - y0))
-    px = (view.clientWidth - (x1 - x0) * zoom) / 2 - x0 * zoom
-    py = (view.clientHeight - (y1 - y0) * zoom) / 2 - y0 * zoom
+    const room = [view.clientWidth - pad, view.clientHeight - pad]
+    // The view can be measured before it has a size: an editor still hidden, the
+    // first layout inside a frame. There is nothing to fit into then, so the
+    // scale is left alone and open() runs again once the view is measured.
+    if (!(room[0] > 0) || !(room[1] > 0)) return
+    const dx = Math.max(1, x1 - x0), dy = Math.max(1, y1 - y0) // a single artboard, or one point, still has an extent
+    zoom = Math.min(1, Math.max(MIN_ZOOM, Math.min(room[0] / dx, room[1] / dy)))
+    px = (view.clientWidth - dx * zoom) / 2 - x0 * zoom
+    py = (view.clientHeight - dy * zoom) / 2 - y0 * zoom
     layout()
   }
   const focus = name => fit([name])
-  // A phone shows one artboard at a time, so the bar carries a stepper for it.
-  // It only appears with something to step through; a wide screen never shows
-  // it and is framed exactly as it always was.
+  // The bar carries a stepper whenever there is more than one artboard: a phone
+  // shows one at a time, and a wide screen showing seventeen slides needs to
+  // reach any of them without hunting with the mouse. The number is also the
+  // way to anywhere: it opens the list of them all.
   function stepper() {
-    const order = index?.order || [], n = order.length
+    const order = index?.order || [], n = order.length, word = deck ? 'Slide' : 'Artboard'
     bar.classList.toggle('multi', n > 1)
     at = Math.min(Math.max(at, 0), Math.max(0, n - 1))
     mPos.textContent = n ? `${at + 1} / ${n}` : ''
+    mPos.title = n > 1 ? `${word} ${at + 1} of ${n}: jump to another` : ''
     mPrev.disabled = at <= 0
     mNext.disabled = at >= n - 1
+    if (mList.hidden) return
+    mList.replaceChildren(...rows()) // an open list follows a step made anywhere else
+    mList.querySelector('.on')?.scrollIntoView({ block: 'nearest' })
   }
   function jump(d) {
-    const to = Math.min(index.order.length - 1, Math.max(0, at + d))
+    const to = Math.min(index.order.length - 1, Math.max(0, at + Math.round(finite(d))))
     if (to === at) return
     at = to
     focus(index.order[to])
     stepper()
+  }
+  const rows = () => index.order.map((name, i) => $('button', {
+    className: i === at ? 'on' : '', title: `${deck ? 'Slide' : 'Artboard'} ${i + 1}`,
+    onclick: () => (list(false), jump(i - at)),
+  }, $('span', { className: 'n', textContent: String(i + 1) }),
+    $('span', { className: 't', textContent: index.boards[name].title || name.replace(/(\.dc)?\.html$/, '') })))
+  // The list of artboards, numbered and named, under the stepper's number. It is
+  // placed against the button and fixed to the screen, so the bar's own
+  // scrolling can never clip it.
+  function list(on) {
+    mList.hidden = !on
+    mPos.setAttribute('aria-expanded', String(on))
+    if (!on) return
+    const r = mPos.getBoundingClientRect()
+    Object.assign(mList.style, { left: Math.max(8, Math.min(r.left, innerWidth - 276)) + 'px', top: r.bottom + 6 + 'px' })
+    mList.replaceChildren(...rows())
+    mList.querySelector('.on')?.scrollIntoView({ block: 'nearest' })
   }
   // A canvas opens showing everything. When that would leave the artboards too
   // small to read (a long deck, a phone), it opens on the first one instead.
@@ -429,25 +520,40 @@
   }
   new ResizeObserver(() => opened === [zoom, px, py].join() && open()).observe(view)
   const zoomBy = (k, cx = view.clientWidth / 2, cy = view.clientHeight / 2) => {
-    const z = Math.min(4, Math.max(0.05, zoom * k))
-    px = cx - (cx - px) * (z / zoom)
-    py = cy - (cy - py) * (z / zoom)
+    const z0 = clamp(zoom, MIN_ZOOM, MAX_ZOOM), step = finite(k, 1) > 0 ? finite(k, 1) : 1
+    const z = clamp(z0 * step, MIN_ZOOM, MAX_ZOOM), ex = finite(cx, view.clientWidth / 2), ey = finite(cy, view.clientHeight / 2)
+    px = ex - (ex - finite(px)) * (z / z0)
+    py = ey - (ey - finite(py)) * (z / z0)
     zoom = z
     layout()
   }
   view.addEventListener('wheel', e => {
     e.preventDefault()
-    if (e.ctrlKey || e.metaKey) zoomBy(Math.exp(-e.deltaY * 0.002), e.offsetX, e.offsetY)
-    else { px -= e.deltaX; py -= e.deltaY; layout() }
+    if (e.ctrlKey || e.metaKey) return zoomBy(Math.exp(-finite(e.deltaY) * 0.002), e.offsetX, e.offsetY)
+    // Shift turns the wheel into the other axis, so a mouse can travel along a
+    // deck; a trackpad's own sideways delta arrives as deltaX and is added to it.
+    px = finite(px) - finite(e.deltaX) - (e.shiftKey ? finite(e.deltaY) : 0)
+    py = finite(py) - (e.shiftKey ? 0 : finite(e.deltaY))
+    layout()
   }, { passive: false })
+  // A hand anywhere in the view: the empty background, a middle-button drag, or a
+  // left-button drag with space held. The last two start on a slide as well,
+  // which is what makes a wide deck feel like paper instead of a form.
   view.addEventListener('pointerdown', e => {
-    if (e.target !== view && e.target !== world) return
-    const x0 = e.clientX - px, y0 = e.clientY - py
-    const move = m => { px = m.clientX - x0; py = m.clientY - y0; layout() }
-    const up = () => { removeEventListener('pointermove', move); removeEventListener('pointerup', up) }
+    const hand = e.button === 1 || (e.button === 0 && space)
+    if (!hand && e.target !== view && e.target !== world) return
+    if (hand) e.preventDefault() // no auto-scroll under the middle button, no text picked up as the hand moves
+    const x0 = finite(e.clientX) - finite(px), y0 = finite(e.clientY) - finite(py)
+    view.classList.add('panning')
+    const move = m => { panned = Date.now(); px = finite(m.clientX, x0) - x0; py = finite(m.clientY, y0) - y0; layout() }
+    const up = () => {
+      removeEventListener('pointermove', move)
+      removeEventListener('pointerup', up)
+      view.classList.remove('panning')
+    }
     addEventListener('pointermove', move)
     addEventListener('pointerup', up)
-    select(null)
+    if (!hand) select(null)
   })
   // Two fingers anywhere on the canvas move and scale it, as on a map. While
   // they are down, nothing under them is dragged.
@@ -470,6 +576,7 @@
   canvi.pictures = kind => (selBoard ? [boards.get(selBoard).host] : kind === 'pdf' ? index.order.map(n => boards.get(n).host) : [view])
   addEventListener('keydown', e => {
     if (editing) return void (e.key === 'Escape' && editing.blur())
+    if (e.key === 'Escape' && !mList.hidden) return list(false)
     if (e.key === 'Escape' && !mMenu.hidden) return tools(false)
     if (/INPUT|TEXTAREA|SELECT/.test(e.target.tagName)) return
     if (cur) {
@@ -477,16 +584,29 @@
       if (e.key === 'Backspace') return back()
       return void step(/^(ArrowRight|ArrowDown|PageDown| )$/.test(e.key) ? 1 : /^(ArrowLeft|ArrowUp|PageUp)$/.test(e.key) ? -1 : 0)
     }
+    if (e.key === ' ') { // held down, it turns the left button into a hand
+      e.preventDefault()
+      if (space) return
+      return void ((space = true), view.classList.add('grab'))
+    }
+    if (!e.ctrlKey && !e.metaKey && !e.altKey) { // ← → step the artboards, 0 shows them all
+      if (e.key === 'ArrowRight' || e.key === 'PageDown') return e.preventDefault(), jump(1)
+      if (e.key === 'ArrowLeft' || e.key === 'PageUp') return e.preventDefault(), jump(-1)
+      if (e.key === '0') return e.preventDefault(), fit()
+    }
     if (e.key === 'Escape') select(sel?.parentElement, sel?.parentElement && selBoard)
     if ((e.key === 'Delete' || e.key === 'Backspace') && canEdit) del()
     if (e.key === 'z' && (e.ctrlKey || e.metaKey) && undo.length) {
       const u = undo.pop()
-      index = JSON.parse(u.index)
+      index = clean(JSON.parse(u.index))
       if (u.name && boards.has(u.name)) boards.get(u.name).root.innerHTML = u.html
       select(null)
       touch(u.name)
     }
   })
+  const release = () => space && ((space = false), view.classList.remove('grab'))
+  addEventListener('keyup', e => e.key === ' ' && release())
+  addEventListener('blur', release) // a window switched away from must not keep the hand down
   // The outline follows the selection through pans, zooms and edits.
   ;(function outline() {
     const b = selBoard && boards.get(selBoard), noteEl = selNote && world.querySelector(`[data-id="${selNote}"]`)
@@ -591,6 +711,11 @@
   addEventListener('pointerdown', e => mMenu.hidden || e.composedPath().includes(mMenu) || e.composedPath().includes(mMore) || tools(false), true)
   mPrev.onclick = () => jump(-1)
   mNext.onclick = () => jump(1)
+  mPos.onclick = () => list(mList.hidden)
+  addEventListener('pointerdown', e => { // a tap anywhere else puts the list away
+    const path = e.composedPath()
+    if (!mList.hidden && !path.includes(mList) && !path.includes(mPos)) list(false)
+  }, true)
   document.getElementById('m-add-board').onclick = addBoard
   document.getElementById('m-add-note').onclick = addNote
   document.getElementById('m-out').onclick = () => zoomBy(0.8)
