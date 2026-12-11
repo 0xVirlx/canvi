@@ -8,7 +8,14 @@
     return el
   }
   const snapshot = window.CANVI_STATIC
-  const table = document.getElementById('sheet')
+  const table = document.getElementById('sheet'), tools = document.getElementById('tools')
+  // The toolbars are sticky, so the column headers pin just under them: how tall
+  // they are is measured, not guessed, so a wrapped bar never hides a header. A
+  // static export has no toolbars, and nothing to measure.
+  if (tools) new ResizeObserver(() => document.documentElement.style.setProperty('--tools-h', tools.offsetHeight + 'px')).observe(tools)
+  // A drag across the cells paints a range. The browser would take the same drag
+  // as a native drag of the text, which cancels the pointer under it.
+  table.addEventListener('dragstart', e => e.preventDefault())
   let db, meta, can = false
   if (!snapshot) {
     ;[db] = await Promise.all(['db'].map(n => claude.use(n)))
@@ -99,6 +106,15 @@
     if (nf === 'number') return new Intl.NumberFormat(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(v)
     return v
   }
+  // What just happened, said where the sheet already says things, then given
+  // back to the standing hint.
+  let flashNote = '', flashTimer
+  const flash = note => {
+    flashNote = note
+    paint()
+    clearTimeout(flashTimer)
+    flashTimer = setTimeout(() => ((flashNote = ''), paint()), 2500)
+  }
   function paint() {
     for (const [td, c, r] of cells) {
       const v = value(c, r), f = format(c, r)
@@ -115,7 +131,7 @@
     }
     const at = here()
     if (at && document.getElementById('cellref')) document.getElementById('cellref').textContent = selection.c1 === selection.c2 && selection.r1 === selection.r2 ? name(at.c, at.r) : `${name(selection.c1, selection.r1)}:${name(selection.c2, selection.r2)}`
-    document.getElementById('hint').textContent = can ? 'Type in a cell or the formula bar. Shift-click selects a range.' : 'Read only'
+    document.getElementById('hint').textContent = flashNote || (can ? 'Type in a cell or the formula bar. Shift-click selects a range.' : 'Read only')
   }
   function draw() {
     if (table.contains(document.activeElement) && document.activeElement.tagName === 'TD') return void ((stale = true), paint())
@@ -143,22 +159,75 @@
     if (!can) return td
     td.tabIndex = 0
     td.onmousedown = e => { if (e.shiftKey && selection) { e.preventDefault(); locate(c, r, true); paint() } }
+    // A cell is typeable: the keys go into it, and paint() leaves it alone while
+    // it has the keyboard. The range a drag paints is the sheet's own, so the
+    // browser's blue text selection is kept out of the table while one is going.
+    td.onpointerdown = e => {
+      if (e.button !== 0 || e.shiftKey) return // the shift-click above picks the far corner
+      const pid = e.pointerId, start = { c, r }
+      let live = true, moved = false
+      document.body.classList.add('selecting')
+      getSelection()?.removeAllRanges?.()
+      try { td.setPointerCapture(pid) } catch {}
+      const under = m => {
+        const el = document.elementFromPoint(m.clientX, m.clientY)?.closest?.('td')
+        return el?.dataset.c != null ? { c: +el.dataset.c, r: +el.dataset.r } : null
+      }
+      const move = m => {
+        if (m.pointerId !== pid) return
+        if (m.pointerType === 'mouse' && (m.buttons & 1) === 0) return stop() // the button came up unseen
+        const at = under(m)
+        if (!at) return
+        if (!moved) {
+          if (at.c === start.c && at.r === start.r) return
+          moved = true
+          selection = { from: start, to: start }
+        }
+        locate(at.c, at.r, true)
+        paint()
+      }
+      const stop = () => {
+        if (!live) return
+        live = false
+        removeEventListener('pointermove', move)
+        removeEventListener('pointerup', up)
+        removeEventListener('pointercancel', up)
+        removeEventListener('lostpointercapture', up)
+        removeEventListener('blur', stop)
+        document.body.classList.remove('selecting')
+        if (moved) getSelection()?.removeAllRanges?.()
+        try { td.releasePointerCapture(pid) } catch {}
+      }
+      const up = m => m.pointerId === pid && stop()
+      addEventListener('pointermove', move)
+      addEventListener('pointerup', up)
+      addEventListener('pointercancel', up)
+      addEventListener('lostpointercapture', up)
+      addEventListener('blur', stop) // a window switched away from must not keep the drag on
+    }
     td.onfocus = () => {
       locate(c, r)
       td.valueBefore = raw(c, r)
       td.dataset.edited = ''
       td.textContent = raw(c, r)
+      td.contentEditable = 'plaintext-only'
       document.getElementById('fx').value = raw(c, r)
       document.getElementById('numfmt').value = format(c, r).nf || 'plain'
       paint()
       getSelection().selectAllChildren(td)
     }
     td.oninput = () => { td.dataset.edited = '1'; document.getElementById('fx').value = td.textContent }
-    td.onblur = () => { write(c, r, td.textContent.trim(), td.valueBefore); setTimeout(() => (stale ? draw() : paint())) }
+    td.onblur = () => {
+      td.removeAttribute('contenteditable')
+      write(c, r, td.textContent.trim(), td.valueBefore)
+      setTimeout(() => (stale ? draw() : paint()))
+    }
     td.onkeydown = e => {
       if (e.key === 'Escape') { e.preventDefault(); td.textContent = raw(c, r); td.blur(); return }
       const move = { ArrowLeft: [0, -1], ArrowRight: [0, 1], ArrowUp: [-1, 0], ArrowDown: [1, 0], Enter: [1, 0], Tab: [0, e.shiftKey ? -1 : 1] }[e.key]
-      if (e.key === 'Delete' && selection) { e.preventDefault(); clear(); return }
+      // Nothing typed yet: Delete and Backspace clear the range. Once the cell is
+      // being written in they edit its text, as they do in any field.
+      if ((e.key === 'Delete' || e.key === 'Backspace') && !td.dataset.edited && selection) { e.preventDefault(); clear(); return }
       if (!move || (e.key.startsWith('Arrow') && td.dataset.edited)) return
       if (e.shiftKey && e.key.startsWith('Arrow') && selection) {
         e.preventDefault()
@@ -269,10 +338,35 @@
   document.getElementById('rowdel').onclick = deleteRow
   document.getElementById('col').onclick = e => insertColumn(e.shiftKey)
   document.getElementById('coldel').onclick = deleteColumn
-  document.getElementById('fx').onkeydown = e => {
-    if (e.key !== 'Enter' || !here()) return
-    e.preventDefault()
-    const { c, r } = here(); write(c, r, e.target.value.trim()).then(() => cells.find(([, cc, rr]) => cc === c && rr === r)?.[0].focus())
+  // The formula bar writes on Enter, or when it is left, and Escape puts back
+  // what the cell holds now.
+  const fx = document.getElementById('fx')
+  let fxBase = '', givenUp = false
+  if (fx) { // the formula bar is in the live sheet only, never in a static export
+    fx.onfocus = () => { fxBase = fx.value; givenUp = false }
+    fx.onkeydown = e => {
+      const at = here()
+      if (e.key === 'Escape') {
+        e.preventDefault()
+        fx.value = at ? raw(at.c, at.r) : ''
+        fxBase = fx.value
+        givenUp = true
+        fx.blur()
+        return
+      }
+      if (e.key !== 'Enter' || !at) return
+      e.preventDefault()
+      const text = fx.value.trim()
+      fxBase = text
+      givenUp = true // the Enter is the commit; the blur that follows is not another
+      write(at.c, at.r, text).then(() => cells.find(([, cc, rr]) => cc === at.c && rr === at.r)?.[0].focus())
+    }
+    fx.onblur = () => {
+      const at = here(), text = fx.value.trim()
+      if (givenUp || !at || text === fxBase) return
+      fxBase = text
+      write(at.c, at.r, text)
+    }
   }
 
   function csvDownload() {
@@ -280,8 +374,12 @@
     const q = v => ((v = typeof v === 'string' && /^[=+\-@\t\r]/.test(v) && isNaN(v) ? "'" + v : String(v)), /[",\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v)
     const text = [cols, ...rows.map((_, r) => cols.map((_, c) => value(c, r)))].map(l => l.map(q).join(',')).join('\n')
     const url = URL.createObjectURL(new Blob([text], { type: 'text/csv' }))
-    $('a', { href: url, download: 'sheet.csv' }).click()
+    const link = $('a', { href: url, download: 'sheet.csv' })
+    document.body.append(link) // a link that is not in the page is a download some browsers drop
+    link.click()
+    link.remove()
     setTimeout(() => URL.revokeObjectURL(url), 60000)
+    flash('CSV downloaded')
   }
   document.getElementById('csv').onclick = csvDownload
 
@@ -306,15 +404,28 @@
   importInput.onchange = async () => {
     const f = importInput.files[0]
     importInput.value = ''
-    if (!f || !can || !confirm('Replace this sheet with the CSV file? Versions and agent writes are kept in history.')) return
-    const data = parseCSV(await f.text()).filter(row => row.some(v => v !== ''))
-    if (!data.length || data[0].length > 26) return alert('The CSV needs at least one row and no more than 26 columns.')
-    for (const row of rows) await db.doc('rows/' + row.id).delete()
-    await meta.set({ cols: data[0] })
-    for (let r = 1; r < data.length; r++) {
-      const row = { pos: r }
-      data[r].forEach((v, c) => { if (key(c)) row[key(c)] = v !== '' && !isNaN(+v) ? +v : v })
-      await db.collection('rows').add(row)
+    if (!f || !can) return
+    let data
+    try {
+      data = parseCSV(await f.text()).filter(row => row.some(v => v !== ''))
+    } catch (e) {
+      return flash('Could not read that file')
+    }
+    if (!data.length || data[0].length > 26) return flash('The CSV needs at least one row and no more than 26 columns.')
+    if (!confirm('Replace this sheet with the CSV file? Versions and agent writes are kept in history.')) return
+    // Nothing old is removed until the new rows are known to be good, and a
+    // failure half way through says so instead of vanishing.
+    try {
+      for (const row of rows) await db.doc('rows/' + row.id).delete()
+      await meta.set({ cols: data[0] })
+      for (let r = 1; r < data.length; r++) {
+        const row = { pos: r }
+        data[r].forEach((v, c) => { if (key(c)) row[key(c)] = v !== '' && !isNaN(+v) ? +v : v })
+        await db.collection('rows').add(row)
+      }
+      flash(`Imported ${Math.max(0, data.length - 1)} rows`)
+    } catch (e) {
+      flash('Import failed: ' + e.message)
     }
   }
   }

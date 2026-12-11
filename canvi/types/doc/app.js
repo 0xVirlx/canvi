@@ -25,8 +25,11 @@
   }
   const heading = () => (doc.querySelector('h1')?.textContent || '').trim().slice(0, 120)
   const canEdit = (await user.me()).canEdit
-  let version, clean = '', title = '', follows = false, timer, chain = Promise.resolve()
-  const queue = fn => (chain = chain.then(fn).catch(e => status('Not saved: ' + e.message)))
+  let version, clean = '', title = '', follows = false, timer, chain = Promise.resolve(), pending = 0
+  const queue = fn => (chain = chain.then(async () => {
+    pending++
+    try { await fn() } finally { pending-- }
+  }).catch(e => status('Not saved: ' + e.message)))
 
   // The caret is remembered as a count of characters, so it survives the
   // document being replaced under it.
@@ -52,21 +55,25 @@
     document.title = title = info.title
     doc.innerHTML = html || `<h1>${unnamed ? '<br>' : esc(title)}</h1><p><br></p>`
     clean = read()
+    selectMedia(null) // what the media tools were pointed at has just been replaced
     follows = unnamed || heading() === title
     html || !canEdit ? caretTo(at) : (doc.focus(), getSelection().collapse(doc.children[+!unnamed], 0))
     status((canEdit ? 'Saved' : 'View only') + ' · v' + version)
   }
   async function save() {
     const html = read(), h = heading()
-    if (html === clean) return
+    if (html === clean) return status((canEdit ? 'Saved' : 'View only') + ' · v' + version) // nothing changed since the last save: say so rather than leaving "Unsaved changes" up
     status('Saving…')
     let over = ''
-    for (;;) {
+    for (let attempt = 1; ; attempt++) {
       try {
         version = (await art.write({ 'project/doc.html': html }, { base: version })).version
         break
       } catch (e) {
         if (e.code !== 'conflict') throw e
+        // Someone wrote in between. A few tries settle it; after that the writer
+        // is told plainly instead of being looped for ever.
+        if (attempt >= 5) return status('Not saved: the document keeps changing. Your writing is here; save again to retry.')
         over = ` over v${(version = (await art.info()).version)}, which is kept in the history`
       }
     }
@@ -80,8 +87,15 @@
   addEventListener('focus', () => canEdit && document.activeElement === document.body && doc.focus()) // the keyboard, when the page is given it, goes to the writing
   await pull()
   if (!canEdit) return
+  // Writing that has not reached the server yet must not be lost to a closed
+  // tab: while a save waits or is in flight, the page asks first.
+  addEventListener('beforeunload', e => {
+    if (!timer && !pending) return
+    e.preventDefault()
+    e.returnValue = ''
+  })
   document.execCommand('defaultParagraphSeparator', false, 'p')
-  const changed = () => { status('Unsaved changes'); clearTimeout(timer); timer = setTimeout(() => queue(save), 800) }
+  const changed = () => { status('Unsaved changes'); clearTimeout(timer); timer = setTimeout(() => ((timer = null), queue(save)), 800) }
   const exec = (cmd, arg) => document.execCommand(cmd, false, arg)
   const sel = () => getSelection()
   // The nearest element of a kind around the caret, and the block the caret is in.
@@ -221,8 +235,13 @@
     if ((m.hidden = !items.length)) return
     pick = Math.min(pick, items.length - 1)
     m.innerHTML = items.map(([k, name, mark], i) => `<button data-k="${k}" class="${i === pick ? 'on' : ''}">${ico(ICON[k])}<span>${name}</span>${mark ? `<kbd>${mark}</kbd>` : ''}</button>`).join('')
-    const r = block().getBoundingClientRect(), below = r.bottom + scrollY + 4
-    Object.assign(m.style, { left: Math.max(8, Math.min(r.left + scrollX, innerWidth - 240)) + 'px', top: (r.bottom + m.offsetHeight + 8 > innerHeight && r.top > m.offsetHeight ? r.top + scrollY - m.offsetHeight - 4 : below) + 'px' })
+    const r = block().getBoundingClientRect(), w = m.offsetWidth, h = m.offsetHeight
+    // Under the line, or above it when there is no room below, and inside the
+    // window either way: opened near the bottom or the right edge it stays whole.
+    const left = Math.max(8, Math.min(r.left + scrollX, scrollX + innerWidth - w - 8))
+    const want = r.bottom + h + 8 > innerHeight && r.top > h ? r.top + scrollY - h - 4 : r.bottom + scrollY + 4
+    const top = Math.max(scrollY + 8, Math.min(want, scrollY + innerHeight - h - 8))
+    Object.assign(m.style, { left: left + 'px', top: top + 'px' })
     m.querySelector('.on')?.scrollIntoView({ block: 'nearest' })
   }
   const choose = k => {
@@ -279,7 +298,7 @@
       if (e.key === 'Escape') return stop(() => ((shutOn = b), drawMenu()))
     }
     if (mod && e.altKey && /^Digit[0-3]$/.test(e.code)) return stop(() => run(['p', 'h1', 'h2', 'h3'][e.code[5]]))
-    if (mod && e.key === 's') return stop(() => (clearTimeout(timer), queue(save)))
+    if (mod && e.key === 's') return stop(() => (clearTimeout(timer), (timer = null), queue(save)))
     if (mod && !e.altKey && key) return stop(() => run(key))
     if (e.key === 'Tab') {
       const c = up('td,th'), all = c && [...c.closest('table').querySelectorAll('td,th')]
@@ -317,11 +336,15 @@
   })
 
   // ---- pictures and video: each upload becomes a file of the artifact
-  const selectMedia = figure => {
+  // A declaration, not a const, so a pull that happens before this line runs
+  // (the document is read as soon as the page opens) can still point the media
+  // tools at nothing.
+  function selectMedia(figure) {
     selectedMedia?.classList.remove('media-selected')
     selectedMedia = figure
     selectedMedia?.classList.add('media-selected')
-    el('media-tools').hidden = !figure
+    const tools = el('media-tools') // built with the rest of the bar, which a first pull can beat
+    if (tools) tools.hidden = !figure
   }
   const restyleMedia = how => {
     const figure = selectedMedia
@@ -379,13 +402,16 @@
   async function mediaFile(f) {
     const video = f.type.startsWith('video/'), dir = video ? 'media/' : 'img/'
     const base = dir + (f.name || (video ? 'video.mp4' : 'picture.png')).replace(/[^A-Za-z0-9.-]+/g, '-'), bytes = new Uint8Array(await f.arrayBuffer())
-    let bin = '', name = base
+    let bin = '', name = base, wrote = false
     for (let i = 0; i < bytes.length; i += 32768) bin += String.fromCharCode(...bytes.subarray(i, i + 32768))
+    status('Uploading ' + (f.name || 'file') + '…')
     await queue(async () => {
       const have = (await art.info()).files
       for (let i = 2; have['project/' + name]; i++) name = base.replace(/(\.[^.]*)?$/, `-${i}$1`)
       version = (await art.write({ ['project/' + name]: { base64: btoa(bin) } }, { base: version })).version
+      wrote = true
     })
+    if (!wrote) return // the file never arrived: nothing of it goes into the writing
     doc.focus()
     exec('insertHTML', video ? `<figure class="media size-medium"><video src="${name}" controls preload="metadata" playsinline></video><figcaption></figcaption></figure><p><br></p>` : `<figure class="media size-medium"><img src="${name}"><figcaption></figcaption></figure><p><br></p>`)
     changed()

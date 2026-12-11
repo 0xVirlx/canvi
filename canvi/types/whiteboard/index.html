@@ -12,6 +12,9 @@ body { display: flex; flex-direction: column; background: var(--ground); }
 #bar > * { flex: none; }
 #hint { margin-left: auto; color: var(--muted); font-size: 12px; }
 #view { flex: 1; position: relative; overflow: hidden; touch-action: none; cursor: grab; background-image: radial-gradient(rgba(255, 255, 255, .09) 1px, transparent 1px); background-size: 20px 20px; }
+/* A pan, or a held hand, picks nothing up: no text is painted blue on the way. */
+#view.grab, #view.panning { user-select: none; -webkit-user-select: none; }
+#view.panning { cursor: grabbing; }
 #world { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
 svg { position: absolute; left: 0; top: 0; width: 1px; height: 1px; overflow: visible; }
 line { stroke: var(--muted); stroke-width: 2.5; cursor: pointer; } line.sel { stroke: var(--accent); stroke-width: 4; } #head path { fill: context-stroke; }

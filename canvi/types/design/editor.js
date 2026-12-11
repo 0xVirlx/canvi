@@ -85,9 +85,10 @@
   const boards = new Map() // file name -> { el, label, host, root, pre, post, hash, dirty, rev }
   const removed = new Set()
   let sel = null, selBoard = null, selNote = null, editing = null
-  let deck = false, zoom = 1, px = 60, py = 80, undo = [], timer
+  let deck = false, zoom = 1, px = 60, py = 80, undo = [], redo = [], timer, writing = false
   let at = 0 // which artboard the stepper is on, as an index into order
   let space = false, panned = 0 // space held grabs the canvas; panned remembers when a drag was a pan
+  const KEPT = 50 // how many steps back a person can go
 
   // ---- files <-> DOM
 
@@ -131,6 +132,9 @@
   }
 
   function layout() {
+    zoom = clamp(zoom, MIN_ZOOM, MAX_ZOOM)
+    px = finite(px)
+    py = finite(py)
     for (const [name, b] of boards) {
       if (!index.boards[name]) { b.el.remove(); boards.delete(name); continue }
       const f = inPlace((index.boards[name] = index.boards[name] || {}), cleanBoard)
@@ -138,7 +142,7 @@
       Object.assign(b.el.style, { left: x + 'px', top: y + 'px', zIndex: index.order.indexOf(name) })
       Object.assign(b.host.style, { width: w + 'px', height: h + 'px' })
       b.name.textContent = f.title || name.replace(/(\.dc)?\.html$/, '')
-      b.el.classList.toggle('tiny', w * zoom < TINY) // too small on screen to hold a name
+      b.w = w
     }
     world.querySelectorAll('.note').forEach(n => n.remove())
     for (const id of Object.keys(index.notes)) {
@@ -150,6 +154,15 @@
       el.dataset.id = id
       world.append(el)
     }
+    stepper()
+    document.title = index.title || 'Design'
+    applyTransform()
+  }
+
+  // Where the world sits, and what the bar says about it. Panning and zooming
+  // change nothing about the artboards themselves, so they never rebuild one:
+  // a pan is a transform, not a layout.
+  function applyTransform() {
     // What the toolbar reads is the zoom the view has, coerced and clamped here,
     // so it can never say NaN%, 0% or a negative at any point in a session.
     zoom = clamp(zoom, MIN_ZOOM, MAX_ZOOM)
@@ -158,8 +171,8 @@
     world.style.transform = `translate(${px}px,${py}px) scale(${zoom})`
     world.style.setProperty('--z', zoom) // labels keep their size on screen at any zoom
     document.getElementById('zoom').textContent = Math.round(zoom * 100) + '%'
-    stepper()
-    document.title = index.title || 'Design'
+    for (const [, b] of boards) if (b.w) b.el.classList.toggle('tiny', b.w * zoom < TINY) // too small on screen to hold a name
+    outline()
   }
 
   async function load() {
@@ -182,11 +195,41 @@
   let chain = Promise.resolve()
   const queue = fn => (chain = chain.then(fn).catch(e => status('Not saved: ' + e.message)))
 
+  // A step back is the index as it was and, when one artboard changed, that
+  // artboard's markup. A new edit is where the way forward forks again, so the
+  // redo trail is dropped; the past is capped so a long session cannot grow
+  // without end.
+  function remember(step) {
+    undo.push(step)
+    if (undo.length > KEPT) undo.shift()
+    redo.length = 0
+  }
   function change(fn, name) {
     if (!canEdit) return
-    undo.push({ index: norm(index), name, html: name && boards.get(name).root.innerHTML })
+    remember({ index: norm(index), name, html: name && boards.get(name).root.innerHTML })
     fn()
     touch(name)
+  }
+  function restore(step) {
+    index = clean(JSON.parse(step.index))
+    if (step.name && boards.has(step.name)) boards.get(step.name).root.innerHTML = step.html
+    select(null)
+    touch(step.name)
+  }
+  const here = name => ({ index: norm(index), name, html: name && boards.get(name)?.root.innerHTML })
+  function undoStep() {
+    if (!undo.length) return
+    const step = undo.pop()
+    redo.push(here(step.name))
+    if (redo.length > KEPT) redo.shift()
+    restore(step)
+  }
+  function redoStep() {
+    if (!redo.length) return
+    const step = redo.pop()
+    undo.push(here(step.name))
+    if (undo.length > KEPT) undo.shift()
+    restore(step)
   }
   function touch(name) {
     const b = name && boards.get(name)
@@ -195,7 +238,7 @@
     props()
     status('Unsaved changes')
     clearTimeout(timer)
-    timer = setTimeout(() => queue(save), 700)
+    timer = setTimeout(() => ((timer = null), queue(save)), 700)
   }
 
   async function save() {
@@ -206,6 +249,7 @@
     if (idx !== base) files['project/canvas.json'] = idx
     if (!Object.keys(files).length) return status('Saved · v' + version)
     status('Saving…')
+    writing = true
     try {
       const r = await art.write(files, { base: version })
       version = r.version
@@ -222,6 +266,8 @@
       if (e.code !== 'conflict') throw e
       await merge()
       return save()
+    } finally {
+      writing = false
     }
   }
 
@@ -276,14 +322,17 @@
     props()
     clearTimeout(select.t) // tell the agent what the person is pointing at
     if (db && name) select.t = setTimeout(() => db.doc(`users/${me.id}/view`).set({ board: name, tag: sel?.tagName.toLowerCase() || null, text: (sel?.innerText || '').slice(0, 200) }).catch(() => {}), 500)
+    outline()
   }
 
   function type(el, done) {
     editing = el
     el.contentEditable = 'plaintext-only'
     el.focus()
+    el.oninput = outline // the box around it follows the words as they grow
     el.onblur = () => {
       el.removeAttribute('contenteditable')
+      el.oninput = null
       el.onblur = editing = null
       done()
     }
@@ -301,7 +350,7 @@
     b.host.addEventListener('dblclick', e => {
       const el = e.composedPath()[0]
       if (!canEdit || el === b.host || el.nodeType !== 1 || el.tagName === 'IMG') return
-      undo.push({ index: norm(index), name, html: b.root.innerHTML })
+      remember({ index: norm(index), name, html: b.root.innerHTML })
       type(el, () => touch(name))
     })
   }
@@ -330,7 +379,7 @@
       if (m.pointerId !== pid) return // another finger, or another mouse, is not this drag
       if (m.pointerType === 'mouse' && (m.buttons & 1) === 0) return stop() // the button came up unseen
       if (!canEdit || (!moved && Math.hypot(m.clientX - x0, m.clientY - y0) < 4)) return
-      if (!moved) undo.push({ index: norm(index) })
+      if (!moved) remember({ index: norm(index) })
       moved = true
       pos.x = Math.round(ox + (m.clientX - x0) / zoom)
       pos.y = Math.round(oy + (m.clientY - y0) / zoom)
@@ -394,14 +443,17 @@
   }
   async function upload(file, done) {
     const name = 'img/' + file.name.replace(/[^A-Za-z0-9.-]+/g, '-')
-    const bytes = new Uint8Array(await file.arrayBuffer())
-    let bin = ''
-    for (let i = 0; i < bytes.length; i += 32768) bin += String.fromCharCode(...bytes.subarray(i, i + 32768))
+    status('Uploading ' + file.name + '…')
+    let wrote = false
     await queue(async () => {
+      const bytes = new Uint8Array(await file.arrayBuffer())
+      let bin = ''
+      for (let i = 0; i < bytes.length; i += 32768) bin += String.fromCharCode(...bytes.subarray(i, i + 32768))
       const r = await art.write({ ['project/' + name]: { base64: btoa(bin) } }, { base: version })
       version = r.version
+      wrote = true
     })
-    done(name)
+    if (wrote) done(name) // an image that never arrived is never put on the artboard
   }
 
   // ---- the properties panel
@@ -417,7 +469,7 @@
     else if (sel) {
       const edit = fn => change(fn, selBoard)
       kids.push($('h4', { textContent: `<${sel.tagName.toLowerCase()}> in ${f?.title || selBoard}` }),
-        $('div', { className: 'row' }, button('Edit text', () => sel.tagName !== 'IMG' && (undo.push({ index: norm(index), name: selBoard, html: boards.get(selBoard).root.innerHTML }), type(sel, () => touch(selBoard)))),
+        $('div', { className: 'row' }, button('Edit text', () => sel.tagName !== 'IMG' && (remember({ index: norm(index), name: selBoard, html: boards.get(selBoard).root.innerHTML }), type(sel, () => touch(selBoard)))),
           button('Parent', () => sel.parentElement && select(sel.parentElement, selBoard))),
         sel.tagName === 'A' && $('label', { className: 'field' }, $('span', { textContent: 'Links to' }), $('select', { onchange: e => edit(() => sel.setAttribute('href', e.target.value)) },
           [sel.getAttribute('href') || '', ...index.order].map(o => $('option', { value: o, textContent: o || '(nothing)', selected: o === sel.getAttribute('href') })))),
@@ -530,9 +582,15 @@
     mList.hidden = !on
     mPos.setAttribute('aria-expanded', String(on))
     if (!on) return
-    const r = mPos.getBoundingClientRect()
-    Object.assign(mList.style, { left: Math.max(8, Math.min(r.left, innerWidth - 276)) + 'px', top: r.bottom + 6 + 'px' })
     mList.replaceChildren(...rows())
+    const r = mPos.getBoundingClientRect(), h = mList.offsetHeight, w = mList.offsetWidth
+    // Under the number it belongs to, and inside the window whatever the window
+    // is: a short viewport gets a shorter list rather than one cut off the bottom.
+    Object.assign(mList.style, {
+      left: Math.max(8, Math.min(r.left, innerWidth - w - 8)) + 'px',
+      top: Math.max(8, Math.min(r.bottom + 6, innerHeight - h - 8)) + 'px',
+      maxHeight: Math.max(120, innerHeight - 16) + 'px',
+    })
     mList.querySelector('.on')?.scrollIntoView({ block: 'nearest' })
   }
   // A canvas opens showing everything. When that would leave the artboards too
@@ -555,16 +613,21 @@
     px = ex - (ex - finite(px)) * (z / z0)
     py = ey - (ey - finite(py)) * (z / z0)
     zoom = z
-    layout()
+    applyTransform()
   }
   view.addEventListener('wheel', e => {
     e.preventDefault()
-    if (e.ctrlKey || e.metaKey) return zoomBy(Math.exp(-finite(e.deltaY) * 0.002), e.offsetX, e.offsetY)
+    if (e.ctrlKey || e.metaKey) {
+      // e.offsetX is measured from whatever the wheel is over, which may be an
+      // element inside a slide: the pivot must be a point in the view.
+      const r = view.getBoundingClientRect()
+      return zoomBy(Math.exp(-finite(e.deltaY) * 0.002), e.clientX - r.left, e.clientY - r.top)
+    }
     // Shift turns the wheel into the other axis, so a mouse can travel along a
     // deck; a trackpad's own sideways delta arrives as deltaX and is added to it.
     px = finite(px) - finite(e.deltaX) - (e.shiftKey ? finite(e.deltaY) : 0)
     py = finite(py) - (e.shiftKey ? 0 : finite(e.deltaY))
-    layout()
+    applyTransform()
   }, { passive: false })
   // A hand anywhere in the view: the empty background, a middle-button drag, or a
   // left-button drag with space held. The last two start on a slide as well,
@@ -601,7 +664,7 @@
       panned = Date.now()
       px = finite(m.clientX, x0) - x0
       py = finite(m.clientY, y0) - y0
-      layout()
+      applyTransform()
     }
     const finish = () => {
       if (!live) return
@@ -671,28 +734,29 @@
     }
     if (e.key === 'Escape') select(sel?.parentElement, sel?.parentElement && selBoard)
     if ((e.key === 'Delete' || e.key === 'Backspace') && canEdit) del()
-    if (e.key === 'z' && (e.ctrlKey || e.metaKey) && undo.length) {
-      const u = undo.pop()
-      index = clean(JSON.parse(u.index))
-      if (u.name && boards.has(u.name)) boards.get(u.name).root.innerHTML = u.html
-      select(null)
-      touch(u.name)
+    // Undo is Ctrl/⌘+Z, redo is Ctrl/⌘+Shift+Z or Ctrl+Y: the two ways a person
+    // reaches for it.
+    if ((e.ctrlKey || e.metaKey) && !e.altKey) {
+      const key = e.key.toLowerCase()
+      if (key === 'z') return e.preventDefault(), e.shiftKey ? redoStep() : undoStep()
+      if (key === 'y') return e.preventDefault(), redoStep()
     }
   })
   const release = () => space && ((space = false), view.classList.remove('grab'))
   addEventListener('keyup', e => e.key === ' ' && release())
   addEventListener('blur', release) // a window switched away from must not keep the hand down
-  // The outline follows the selection through pans, zooms and edits.
-  ;(function outline() {
+  // The outline follows the selection through pans, zooms and edits. It is drawn
+  // when one of those moves it, not sixty times a second while nothing does.
+  function outline() {
     const b = selBoard && boards.get(selBoard), noteEl = selNote && world.querySelector(`[data-id="${selNote}"]`)
     const target = sel?.isConnected ? sel : b?.host || noteEl
     pickBox.hidden = !target
-    if (target) {
-      const r = target.getBoundingClientRect(), v = view.getBoundingClientRect()
-      Object.assign(pickBox.style, { left: r.left - v.left + 'px', top: r.top - v.top + 'px', width: r.width + 'px', height: r.height + 'px' })
-    }
-    requestAnimationFrame(outline)
-  })()
+    if (!target) return
+    const r = target.getBoundingClientRect(), v = view.getBoundingClientRect()
+    Object.assign(pickBox.style, { left: r.left - v.left + 'px', top: r.top - v.top + 'px', width: r.width + 'px', height: r.height + 'px' })
+  }
+  addEventListener('resize', outline) // a turned phone, or a drawer that opened
+  addEventListener('scroll', outline, true) // a scrolled panel can move what it frames
 
   // ---- Play: one artboard at a time, filling the screen, its links clickable,
   // as a prototype. Started from an artboard's ▶, from Play (the selected
@@ -800,6 +864,19 @@
   // it always did.
   playBtn.onclick = () => playFrom(selBoard || (view.clientWidth <= 720 && index.order[at]) || index.order[0])
   document.body.classList.toggle('readonly', !canEdit)
+  // A right press on the canvas is the browser's menu, which belongs to the page
+  // being made, not to the editor around it. What is being typed in keeps its own.
+  view.addEventListener('contextmenu', e => {
+    if (e.composedPath().some(n => n.isContentEditable)) return
+    e.preventDefault()
+  })
+  // Writing that has not reached the server yet must not be lost by closing the
+  // tab: the debounce and the write in flight both keep the page warned.
+  addEventListener('beforeunload', e => {
+    if (!timer && !writing) return
+    e.preventDefault()
+    e.returnValue = ''
+  })
 
   await load()
   if (deck) {

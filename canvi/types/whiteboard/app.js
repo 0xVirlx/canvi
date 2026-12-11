@@ -8,8 +8,8 @@
   const view = $('view'), world = $('world'), col = db.collection('shapes')
   const can = ['interact', 'edit', 'owner'].includes((await user.me()).role)
   const shapes = new Map(), els = new Map() // id -> data, id -> element
-  let zoom = 1, px = 40, py = 40, sel = null, from = null, busy = null
-  const hint = t => ($('hint').textContent = t || (can ? 'Drag to move, double-click to write, drag the corner to resize.' : 'View only'))
+  let zoom = 1, px = 40, py = 40, sel = null, from = null, busy = null, space = false
+  const hint = t => ($('hint').textContent = t || (can ? 'Drag to move, double-click to write. Space+drag or the middle button to pan, Ctrl+scroll to zoom.' : 'View only'))
 
   function draw() {
     world.style.transform = `translate(${px}px,${py}px) scale(${zoom})`
@@ -43,14 +43,22 @@
   }
   const select = id => { sel = id; hint(); draw() }
 
+  // A drag of a shape, or of its corner, by its button: it captures the pointer
+  // so the up it is owed arrives wherever the button is released, it stops on
+  // pointercancel, on a lost capture and on the window losing focus, it ignores
+  // every pointer but the one that started it, and a move whose buttons no
+  // longer hold the button it began with ends it. A drag that cannot be stuck.
   function wire(id, el) {
     el.onpointerdown = e => {
-      if (el.isContentEditable) return
+      if (el.isContentEditable || e.button) return // typing, or a right press, is not a drag
       e.stopPropagation()
-      const s = shapes.get(id), x0 = e.clientX, y0 = e.clientY, ox = s.x, oy = s.y, w0 = el.offsetWidth, h0 = el.offsetHeight
+      const s = shapes.get(id), pid = e.pointerId, x0 = e.clientX, y0 = e.clientY, ox = s.x, oy = s.y, w0 = el.offsetWidth, h0 = el.offsetHeight
       const corner = id === sel && e.offsetX > w0 - 16 && e.offsetY > h0 - 16
-      let moved = false
+      let moved = false, live = true
+      try { view.setPointerCapture(pid) } catch {}
       const move = m => {
+        if (m.pointerId !== pid) return // another finger, or another mouse, is not this drag
+        if (m.pointerType === 'mouse' && (m.buttons & 1) === 0) return stop() // the button came up unseen
         const dx = (m.clientX - x0) / zoom, dy = (m.clientY - y0) / zoom
         if (!can || (!moved && Math.hypot(dx, dy) * zoom < 4)) return
         moved = true
@@ -59,16 +67,29 @@
         else Object.assign(el.style, { left: (s.x = Math.round(ox + dx)) + 'px', top: (s.y = Math.round(oy + dy)) + 'px' })
         arrows()
       }
-      const up = () => {
-        removeEventListener('pointermove', move)
-        removeEventListener('pointerup', up)
+      const up = m => {
+        if (m.pointerId !== pid) return
+        stop()
         busy = null
         if (moved) col.doc(id).update(corner ? { w: s.w, h: s.h } : { x: s.x, y: s.y })
         else if (from && from !== id) { col.add({ kind: 'arrow', from, to: id }); from = null; select(id) }
         else select(id)
       }
+      const stop = () => {
+        if (!live) return
+        live = false
+        removeEventListener('pointermove', move)
+        removeEventListener('pointerup', up)
+        removeEventListener('pointercancel', up)
+        removeEventListener('lostpointercapture', up)
+        removeEventListener('blur', stop)
+        try { view.releasePointerCapture(pid) } catch {}
+      }
       addEventListener('pointermove', move)
       addEventListener('pointerup', up)
+      addEventListener('pointercancel', up)
+      addEventListener('lostpointercapture', up)
+      addEventListener('blur', stop)
     }
     el.ondblclick = () => {
       if (!can) return
@@ -97,31 +118,55 @@
   for (const b of document.querySelectorAll('[data-add]')) b.hidden = !can
   addEventListener('keydown', e => {
     if (e.target.isContentEditable) return void (e.key === 'Escape' && e.target.blur())
-    if (e.key === 'Delete' || e.key === 'Backspace') remove()
+    if (/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) return // a field keeps its own Backspace
+    if (e.key === ' ') { // held down, it turns the left button into a hand
+      e.preventDefault()
+      if (space) return
+      return void ((space = true), view.classList.add('grab'))
+    }
+    if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); remove(); return }
     if (e.key === 'Escape') { from = null; select(null) }
   })
+  const release = () => space && ((space = false), view.classList.remove('grab'))
+  addEventListener('keyup', e => e.key === ' ' && release())
+  addEventListener('blur', release) // a window switched away from must not keep the hand down
 
   // ---- view: pan and zoom
+  // Every number the board is drawn from is kept finite and inside the range
+  // that can be looked at, so no fit and no wheel can leave it blank.
+  const clampZoom = z => Math.min(4, Math.max(0.05, Number.isFinite(z) ? z : 1))
   function fit() {
     const bs = [...els.values()].map(e => [e.offsetLeft, e.offsetTop, e.offsetLeft + e.offsetWidth, e.offsetTop + e.offsetHeight])
     if (!bs.length) return
     const x0 = Math.min(...bs.map(b => b[0])), y0 = Math.min(...bs.map(b => b[1])), x1 = Math.max(...bs.map(b => b[2])), y1 = Math.max(...bs.map(b => b[3]))
-    zoom = Math.min(1, (view.clientWidth - 80) / (x1 - x0), (view.clientHeight - 80) / (y1 - y0))
-    px = (view.clientWidth - (x1 - x0) * zoom) / 2 - x0 * zoom
-    py = (view.clientHeight - (y1 - y0) * zoom) / 2 - y0 * zoom
+    const room = [view.clientWidth - 80, view.clientHeight - 80]
+    if (!(room[0] > 0) || !(room[1] > 0)) return // the view has no size yet: nothing to fit into
+    const dx = Math.max(1, x1 - x0), dy = Math.max(1, y1 - y0) // one shape, or one point, still has an extent
+    zoom = clampZoom(Math.min(1, room[0] / dx, room[1] / dy))
+    px = (view.clientWidth - dx * zoom) / 2 - x0 * zoom
+    py = (view.clientHeight - dy * zoom) / 2 - y0 * zoom
     draw()
   }
-  const zoomBy = (k, cx, cy) => {
-    const z = Math.min(4, Math.max(0.1, zoom * k))
-    px = cx - (cx - px) * (z / zoom)
-    py = cy - (cy - py) * (z / zoom)
+  const zoomBy = (k, cx = view.clientWidth / 2, cy = view.clientHeight / 2) => {
+    const z0 = clampZoom(zoom), step = Number.isFinite(k) && k > 0 ? k : 1
+    const z = clampZoom(z0 * step), ex = Number.isFinite(cx) ? cx : view.clientWidth / 2, ey = Number.isFinite(cy) ? cy : view.clientHeight / 2
+    px = ex - (ex - px) * (z / z0)
+    py = ey - (ey - py) * (z / z0)
     zoom = z
     draw()
   }
   view.addEventListener('wheel', e => {
     e.preventDefault()
-    if (e.ctrlKey || e.metaKey) zoomBy(Math.exp(-e.deltaY * 0.002), e.offsetX, e.offsetY)
-    else { px -= e.deltaX; py -= e.deltaY; draw() }
+    if (e.ctrlKey || e.metaKey) {
+      // Pinch, or Ctrl and the wheel: what is under the pointer stays under it.
+      const r = view.getBoundingClientRect()
+      return zoomBy(Math.exp(-e.deltaY * 0.002), e.clientX - r.left, e.clientY - r.top)
+    }
+    // Shift turns the wheel into the other axis, as it does on a design canvas;
+    // a trackpad's own sideways delta is added to it.
+    px -= e.deltaX + (e.shiftKey ? e.deltaY : 0)
+    py -= e.shiftKey ? 0 : e.deltaY
+    draw()
   }, { passive: false })
   // Two fingers anywhere on the canvas move and scale it, as on a map. While
   // they are down, nothing under them is dragged.
@@ -140,15 +185,60 @@
   }, true)
   for (const t of ['pointerup', 'pointercancel']) addEventListener(t, e => { fingers.delete(e.pointerId); grip = null; pinched &&= fingers.size > 0 }, true)
   canvi.pictures = () => [view] // Save takes the board as it stands
-  view.onpointerdown = e => {
+  // A hand on the board: the middle button, Space with the left button, or the
+  // left button on the empty surface. It runs before a shape can turn the same
+  // press into a drag, it takes the pointer so its up always arrives, and it
+  // ends on pointercancel, on a lost capture, on a window losing focus, on
+  // another pointer, and on a move whose buttons say the button is already up.
+  let stopPan = null // the pan in progress, torn down before another can start
+  view.addEventListener('pointerdown', e => {
+    const hand = e.button === 1 || (e.button === 0 && space)
+    const bg = e.button === 0 && (e.target === view || e.target === world) // the empty board
+    if (!hand && !bg) return // a right button pans nothing: its menu would swallow the up
+    e.preventDefault() // a pan is not a text selection
+    if (hand) e.stopPropagation() // the hand takes precedence over a shape under it
+    stopPan?.()
+    const pid = e.pointerId, want = e.button === 1 ? 4 : 1 // the button mask this pan lives on
     const x0 = e.clientX - px, y0 = e.clientY - py
-    const move = m => { px = m.clientX - x0; py = m.clientY - y0; draw() }
-    const up = () => { removeEventListener('pointermove', move); removeEventListener('pointerup', up) }
+    let live = true
+    try { view.setPointerCapture(pid) } catch {}
+    view.classList.add('panning')
+    const move = m => {
+      if (m.pointerId !== pid) return
+      if (m.pointerType === 'mouse' && (m.buttons & want) === 0) return finish() // the up came unseen
+      px = m.clientX - x0
+      py = m.clientY - y0
+      draw()
+    }
+    const finish = () => {
+      if (!live) return
+      live = false
+      if (stopPan === finish) stopPan = null
+      removeEventListener('pointermove', move)
+      removeEventListener('pointerup', up)
+      removeEventListener('pointercancel', up)
+      removeEventListener('lostpointercapture', up)
+      removeEventListener('blur', finish)
+      try { view.releasePointerCapture(pid) } catch {}
+      view.classList.remove('panning')
+    }
+    const up = m => m.pointerId === pid && finish()
+    stopPan = finish
     addEventListener('pointermove', move)
     addEventListener('pointerup', up)
+    addEventListener('pointercancel', up)
+    addEventListener('lostpointercapture', up)
+    addEventListener('blur', finish) // a window switched away from must not keep the hand down
     from = null
-    select(null)
-  }
+    if (!hand) select(null)
+  }, true)
+  // A native drag of a link or an image would take the pointer away from the
+  // board, and the pan it started would never see its up.
+  view.addEventListener('dragstart', e => e.preventDefault())
+  view.addEventListener('auxclick', e => e.button === 1 && e.preventDefault())
+  // The board follows the window it is in: a turned phone, or a drawer that
+  // opens, redraws it at the size it now has.
+  new ResizeObserver(() => draw()).observe(view)
 
   hint()
   let first = true

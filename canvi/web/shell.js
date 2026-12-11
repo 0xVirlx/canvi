@@ -39,6 +39,24 @@ async function api(method, path, body) {
 }
 
 const fill = (el, ...kids) => el.replaceChildren(...kids.flat(2).filter(k => k != null && k !== false))
+// Copying a line of text: the clipboard first, and where a browser will not take
+// it silently, a selected field and the old copy command. The answer is whether
+// it happened, so a button only says Copied when it did.
+const copyText = async text => {
+  try { await navigator.clipboard.writeText(text); return true } catch {}
+  const box = $('textarea', { value: text, readOnly: true, style: 'position: fixed; left: -9999px; top: 0' })
+  document.body.append(box)
+  box.select()
+  let done = false
+  try { done = document.execCommand('copy') } catch {}
+  box.remove()
+  return done
+}
+const copyButton = (label, text) => $('button', { textContent: label, onclick: async e => {
+  const button = e.currentTarget
+  button.textContent = (await copyText(text)) ? 'Copied' : 'Could not copy'
+  setTimeout(() => (button.textContent = label), 1400)
+} })
 const ago = t => {
   const s = (Date.now() - new Date(t)) / 1000
   return s < 90 ? 'just now' : s < 5400 ? Math.round(s / 60) + ' min ago' : s < 129600 ? Math.round(s / 3600) + ' h ago' : Math.round(s / 86400) + ' d ago'
@@ -176,6 +194,7 @@ async function drawSide(current) {
   shelf = { types, folders: Object.keys(s.folders).sort((x, y) => x.localeCompare(y)) }
   const name = $('input', { placeholder: 'Name', onkeydown: e => e.key === 'Enter' && name.nextSibling.querySelector('button')?.click() })
   const link = (href, on, text, count) => $('a', { href, className: on ? 'on' : '', onclick: nav }, $('span', { textContent: text }), count != null && $('span', { className: 'dim', textContent: count }))
+  const scrolled = side.querySelector('.scroll')?.scrollTop || 0 // a redraw of the list must not jump back to the top
   fill(side,
     $('div', { className: 'brand' }, $('a', { className: 'logo', href: '/', onclick: nav }, $('i'), 'Canvi'), toggle()),
     $('details', { className: 'pop' }, $('summary', { className: 'go', textContent: 'New' }),
@@ -191,6 +210,7 @@ async function drawSide(current) {
     backdrop(),
     $('button', { className: 'backup-link', textContent: 'Backup', title: 'Back up the canvas across your tailnet', onclick: backups }),
     $('div', { className: 'me dim hush', textContent: me.login, title: 'Signed in through Tailscale' }))
+  side.querySelector('.scroll').scrollTop = scrolled
 }
 // Where its owner keeps a thing: in a folder, which is only a name, or in the archive.
 const DOTS = '<svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor"><circle cx="3" cy="8" r="1.5"/><circle cx="8" cy="8" r="1.5"/><circle cx="13" cy="8" r="1.5"/></svg>'
@@ -406,7 +426,7 @@ function pdf(pages) {
 
 const commandRow = (text, title) => $('div', { className: 'command-row' },
   $('code', { textContent: text, title }),
-  $('button', { textContent: 'Copy', onclick: async e => { await navigator.clipboard?.writeText(text); e.currentTarget.textContent = 'Copied'; setTimeout(() => (e.currentTarget.textContent = 'Copy'), 1400) } }))
+  copyButton('Copy', text))
 
 function backups() {
   // The dialog is modal: the drawer behind it would only be a scrim with nothing under it.
@@ -430,19 +450,58 @@ async function viewer(id) {
   let a = await api('GET', '/a/' + id)
   let view, versions = [], threads = [], seen = 0, live = false, railOpen = false, railMode = 'comments', anchor = '', here = [], link = '', saving
   let machines = [], chats = [], chatSession = null, chatUnread = 0
+  let chatAtBottom = true, chatShown = '' // whether the reader is at the newest message, and what was last shown
   const own = new Set() // versions this page wrote without asking for a reload
   const canEdit = () => a.role === 'edit' || a.role === 'owner'
+  // The rail is redrawn by every event on the artifact. What is being typed in
+  // it is kept, element and all, so no redraw can take away a word or a caret.
+  const held = new Map()
+  const keep = (key, make) => {
+    let el = held.get(key)
+    if (!el) held.set(key, (el = make()))
+    return el
+  }
+  // A redraw puts back what it found: the caret in the field that had it, and
+  // how far down the rail was.
+  const reflow = (parent, draw) => {
+    const was = document.activeElement, scroll = parent.scrollTop
+    const caret = was && parent.contains(was) && typeof was.selectionStart === 'number' ? [was.selectionStart, was.selectionEnd] : null
+    draw()
+    parent.scrollTop = scroll
+    if (!was || !parent.contains(was)) return
+    try {
+      was.focus({ preventScroll: true })
+      if (caret) was.setSelectionRange(caret[0], caret[1])
+    } catch {}
+  }
   const frame = $('iframe', { className: 'frame', sandbox: 'allow-scripts allow-forms allow-modals allow-downloads', allow: 'fullscreen', title: a.title, onload: () => frame.src && fresh === id && (frame.blur(), frame.focus()) }) // once its page is in it, not while it is still blank
   // The title is built once so that a redraw of the bar never interrupts typing in it.
   const title = $('input', { className: 'title', 'aria-label': 'Title', onchange: async () => {
-    if (title.value.trim()) await api('PATCH', '/a/' + id, { title: title.value.trim() })
+    try {
+      if (title.value.trim() && title.value.trim() !== a.title) a = await api('PATCH', '/a/' + id, { title: title.value.trim() })
+    } catch (e) {
+      alert('Could not rename this: ' + e.message)
+      title.value = a.title // the name it still has
+    }
     title.blur()
+    drawBar()
     drawSide(id)
   } })
   const tools = $('span', { className: 'tools' }), note = $('span'), rail = $('aside', { className: 'rail' })
   // One thing is open over the page at a time: the menu takes the sheet's place.
   const more = $('button', { className: 'quiet icon more', title: 'Menu', onclick: () => { shutSheet?.(); more.parentNode.classList.toggle('open') }, innerHTML: DOTS })
   fill(main, $('header', { className: 'top' }, toggle(), title, tools, more, note), $('div', { className: 'stage' }, frame, rail))
+  rail.addEventListener('scroll', () => { // scrolled up to read: a reply arriving must not drag the reader back down
+    if (rail.classList.contains('chat')) chatAtBottom = rail.scrollHeight - rail.scrollTop - rail.clientHeight < 80
+  }, { passive: true })
+
+  // A redraw that waited for the bar flushes as soon as it is free: a field that
+  // lost the keyboard, or a popover that closed.
+  let toolsLater = false
+  const flushBar = () => toolsLater && !tools.contains(document.activeElement) && !tools.querySelector('details.pop[open]') && drawBar()
+  addEventListener('focusout', () => setTimeout(flushBar), true)
+  addEventListener('toggle', flushBar, true) // <details> says when it opens and closes
+  addEventListener('click', () => setTimeout(flushBar), true)
 
   const load = async v => {
     view = await api('GET', `/a/${id}/view` + (v ? '?v=' + v : ''))
@@ -528,6 +587,11 @@ async function viewer(id) {
     document.title = a.title + ' · Canvi'
     const last = versions[0]?.actor?.host
     if (document.activeElement !== title) Object.assign(title, { value: a.title, size: Math.max(4, a.title.length), readOnly: !canEdit() })
+    // Someone is in the bar: a field with the keyboard, or a popover they opened.
+    // A presence, chat or version event in the background must not replace it
+    // under them, so the redraw waits until they are done with it.
+    if (tools.contains(document.activeElement) || tools.querySelector('details.pop[open]')) return void (toolsLater = true)
+    toolsLater = false
     fill(tools,
       $('select', { title: 'Versions', onchange: e => load(+e.target.value === a.head ? 0 : +e.target.value) },
         versions.map(v => $('option', { value: v.n, selected: v.n === view.v, textContent: `v${v.n} · ${ago(v.time)} · ${v.actor?.host || String(v.by).split('@')[0]}${v.msg ? ' · ' + v.msg : ''}` }))),
@@ -599,11 +663,43 @@ async function viewer(id) {
   // ---- comments: documents in the _comments collection
   const save = (t, data) => api('PUT', `/a/${id}/d/_comments/${t.id}`, data).catch(e => alert(e.message))
   const say = text => ({ by: me.login, text, time: new Date().toISOString() })
+  // A button that says it is working and cannot be pressed twice. What it says
+  // comes back if the call fails; if the answer redraws the rail it is a new
+  // button that carries the resting label, so the old one is left alone.
+  const busy = async (button, working, resting, work) => {
+    if (button.disabled) return
+    button.disabled = true
+    button.textContent = working
+    try { await work() } finally {
+      if (button.isConnected) (button.disabled = false), (button.textContent = resting)
+    }
+  }
   function drawCommentsRail() {
     rail.hidden = !railOpen
     if (!railOpen) return
-    const box = $('textarea', { placeholder: 'Add a comment…', rows: 2 })
-    fill(rail,
+    // The comment being written, and every reply, are kept from one redraw to
+    // the next: a reply from the agent or a point at the page must never take
+    // away a word, or the caret, of what someone is typing.
+    const box = keep('comment', () => $('textarea', { placeholder: 'Add a comment…', rows: 2 }))
+    const comment = $('button', { className: 'go', textContent: 'Comment', onclick: () => busy(comment, 'Posting…', 'Comment', async () => {
+      const text = box.value.trim()
+      if (!text) return
+      const tid = Math.random().toString(36).slice(2, 12)
+      try {
+        await api('PUT', `/a/${id}/d/_comments/${tid}`, { anchor: anchor ? { text: anchor } : undefined, msgs: [say(text)], resolved: false })
+        anchor = ''
+        box.value = ''
+        await loadThreads()
+      } catch (e) {
+        alert('Could not post: ' + e.message)
+      }
+    }) })
+    box.onkeydown = e => { // Ctrl/⌘ + Enter posts, from the keyboard
+      if (e.key !== 'Enter' || !(e.ctrlKey || e.metaKey)) return
+      e.preventDefault()
+      comment.click()
+    }
+    reflow(rail, () => fill(rail,
       $('div', { className: 'railhead' }, $('span', { textContent: 'Comments' }), $('span', { className: 'grow' }),
         $('button', { className: 'quiet icon', title: 'Close comments', 'aria-label': 'Close comments', textContent: '✕', onclick: closeRail })),
       $('div', { className: 'thread' },
@@ -615,26 +711,48 @@ async function viewer(id) {
             post({ canvi: 'pick' })
           } }),
           $('span', { className: 'grow' }),
-          $('button', { className: 'go', textContent: 'Comment', onclick: async () => {
-            if (!box.value.trim()) return
-            const tid = Math.random().toString(36).slice(2, 12)
-            await save({ id: tid }, { anchor: anchor ? { text: anchor } : undefined, msgs: [say(box.value.trim())], resolved: false })
-            anchor = ''
-          } }))),
+          comment)),
       threads.map(t => {
-        const d = t.data, reply = $('input', { placeholder: 'Reply…' })
+        const d = t.data, reply = keep('reply:' + t.id, () => $('input', { placeholder: 'Reply…' }))
         const state = { requested: 'Waiting for the agent’s machine', delivered: 'Sent to the agent', failed: 'The agent’s machine could not deliver this. Send it again.' }[d.agent]
+        const send = $('button', { textContent: 'Reply', onclick: () => busy(send, 'Sending…', 'Reply', async () => {
+          const text = reply.value.trim()
+          if (!text) return
+          try {
+            await api('PUT', `/a/${id}/d/_comments/${t.id}`, { ...d, msgs: [...d.msgs, say(text)] })
+            reply.value = ''
+            await loadThreads()
+          } catch (e) {
+            alert('Could not reply: ' + e.message)
+          }
+        }) })
+        reply.onkeydown = e => { // Enter sends a reply: it is one line
+          if (e.key !== 'Enter') return
+          e.preventDefault()
+          send.click()
+        }
+        const agent = (() => {
+          const b = $('button', { className: 'go', textContent: 'Send to agent', disabled: !a.subs?.at(-1)?.by, title: a.subs?.at(-1)?.by ? '' : 'No agent session has published this artifact' })
+          b.onclick = () => busy(b, 'Sending…', 'Send to agent', async () => {
+            try {
+              await api('PUT', `/a/${id}/d/_comments/${t.id}`, { ...d, agent: 'requested' })
+              await loadThreads()
+            } catch (e) {
+              alert('Could not send: ' + e.message)
+            }
+          })
+          return b
+        })()
         return $('div', { className: 'thread' + (d.resolved ? ' done' : '') },
           d.anchor?.text && $('blockquote', { textContent: d.anchor.text, title: 'Show in page', onclick: () => post({ canvi: 'show', text: d.anchor.text }) }),
           d.msgs.map(m => $('p', {}, $('b', { textContent: (m.agent ? 'Agent via ' : '') + String(m.by).split('@')[0] + ' ' }), String(m.text))),
           state && $('span', { className: 'dim', textContent: state }),
-          !d.resolved && $('div', { className: 'row' }, reply,
-            $('button', { textContent: 'Reply', onclick: () => reply.value.trim() && save(t, { ...d, msgs: [...d.msgs, say(reply.value.trim())] }) })),
+          !d.resolved && $('div', { className: 'row' }, reply, send),
           $('div', { className: 'row' },
             $('button', { textContent: d.resolved ? 'Reopen' : 'Resolve', onclick: () => save(t, { ...d, resolved: !d.resolved }) }),
             $('span', { className: 'grow' }),
-            !d.resolved && canEdit() && $('button', { className: 'go', textContent: 'Send to agent', disabled: !a.subs?.at(-1)?.by, title: a.subs?.at(-1)?.by ? '' : 'No agent session has published this artifact', onclick: () => save(t, { ...d, agent: 'requested' }) })))
-      }))
+            !d.resolved && canEdit() && agent))
+      })))
   }
 
   // ---- machine chat: persistent owner-private sessions on the artifact
@@ -660,13 +778,16 @@ async function viewer(id) {
     const sheet = railOpen && phone()
     side.parentNode.classList.toggle('sheet-open', sheet)
     shutSheet = sheet ? closeRail : null
-    if (!railOpen) return
+    if (!railOpen) return void (chatShown = '') // opening it again starts at the newest message
     if (railMode === 'comments') return drawCommentsRail()
-    const had = rail.querySelector('.agent-composer')?.value || ''
     const current = chats.find(t => t.id === chatSession)
-    const box = $('textarea', { className: 'agent-composer', placeholder: current ? 'Ask this machine…' : 'What should your agent do?', rows: 3, disabled: !current && !machines.length })
-    box.value = had
-    const send = async () => {
+    // The composer is the same field every time: a reply arriving while a
+    // sentence is half written must not take the sentence, or the caret, away.
+    const box = keep('chat', () => $('textarea', { className: 'agent-composer', rows: 3 }))
+    Object.assign(box, { placeholder: current ? 'Ask this machine…' : 'What should your agent do?', disabled: !current && !machines.length })
+    const label = current ? 'Send to ' + current.data.host : 'Start chat'
+    const go = $('button', { className: 'go', textContent: label, disabled: box.disabled })
+    const send = () => busy(go, 'Sending…', label, async () => {
       const text = box.value.trim()
       if (!text) return
       const now = new Date().toISOString()
@@ -685,12 +806,15 @@ async function viewer(id) {
         box.value = ''
         chatUnread = 0
         await loadChat()
-      } catch (e) { alert('Could not send: ' + e.message) }
-    }
+      } catch (e) {
+        alert('Could not send: ' + e.message)
+      }
+    })
+    go.onclick = send
     box.onkeydown = e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); send() } }
     const session = current?.data
     const state = { requested: `Waiting for ${session?.host || 'the machine'}`, delivered: `Connected to ${session?.host}`, failed: 'Delivery failed' }[session?.agent]
-    fill(rail,
+    reflow(rail, () => fill(rail,
       $('div', { className: 'rail-head' }, $('div', {}, $('b', { textContent: 'Agent chat' }), $('span', { className: 'dim', textContent: current ? (session.thread ? 'Dedicated session · ready for another prompt' : 'Starting a dedicated T3 session') : 'A new session on one of your machines' })), $('button', { className: 'quiet icon', title: 'Close chat', textContent: '×', onclick: closeRail })),
       $('div', { className: 'chat-switch' },
         $('select', { 'aria-label': 'Chat session', onchange: e => { chatSession = e.target.value || null; drawRail() } },
@@ -709,7 +833,12 @@ async function viewer(id) {
         !machines.length && $('p', { className: 'dim', textContent: 'No online machines. Run `canvi node --project DIR` on a machine with T3 to make it available.' }),
         $('p', { className: 'dim', textContent: 'This starts a dedicated T3 thread on the selected machine. Your prompt and its replies stay on this artifact.' })),
       $('div', { className: 'chat-compose' }, box,
-        $('div', { className: 'row' }, $('span', { className: 'dim grow', textContent: 'Ctrl/⌘ + Enter to send' }), $('button', { className: 'go', textContent: current ? 'Send to ' + session.host : 'Start chat', disabled: !current && !machines.length, onclick: send }))))
+        $('div', { className: 'row' }, $('span', { className: 'dim grow', textContent: 'Ctrl/⌘ + Enter to send' }), go))))
+    // Chat reads from the top down: opened on a session, or when a reply arrives
+    // and the reader was already at the newest message, it shows what is newest.
+    const at = (railOpen ? 'open:' : '') + (chatSession || '')
+    if (at !== chatShown) (chatShown = at), (chatAtBottom = true), (rail.scrollTop = rail.scrollHeight)
+    else if (chatAtBottom) rail.scrollTop = rail.scrollHeight
   }
 
   // ---- static site publishing: export here, deploy explicitly with your own credentials
@@ -737,24 +866,32 @@ async function viewer(id) {
   // ---- sharing: the owner sets tailnet-wide access and per-person roles
   function share() {
     const dlg = $('dialog', { className: 'dialog' })
-    const patch = async body => ((a = await api('PATCH', '/a/' + id, body)), draw())
     const roles = (value, onchange) => $('select', { onchange }, ['view', 'comment', 'interact', 'edit'].map(r => $('option', { value: r, textContent: r, selected: r === value })))
-    const draw = () => {
-      const who = $('input', { placeholder: 'tailnet login (email)' }), as = roles('view')
-      fill(dlg, 
-        $('h3', { textContent: `Share “${a.title}”` }),
-        $('label', { className: 'row' }, 'Everyone on the tailnet', $('span', { className: 'grow' }),
-          $('select', { onchange: e => patch({ access: e.target.value }) },
-            $('option', { value: 'private', textContent: 'no access', selected: a.access === 'private' }),
-            $('option', { value: 'tailnet', textContent: 'can view', selected: a.access === 'tailnet' }))),
-        $('div', { className: 'row' }, $('span', { className: 'hush', textContent: a.owner }), $('span', { className: 'grow' }), $('span', { className: 'dim', textContent: 'owner' })),
-        Object.entries(a.grants || {}).map(([login, r]) => $('div', { className: 'row' }, $('span', { className: 'hush', textContent: login }), $('span', { className: 'grow' }),
-          roles(r, e => patch({ grants: { [login]: e.target.value } })),
-          $('button', { textContent: 'Remove', onclick: () => patch({ grants: { [login]: null } }) }))),
-        $('div', { className: 'row' }, who, as, $('button', { className: 'go', textContent: 'Add', onclick: () => who.value.trim() && patch({ grants: { [who.value.trim()]: as.value } }) })),
-        $('div', { className: 'row' }, $('input', { className: 'hush', value: a.url, readOnly: true }), $('button', { textContent: 'Copy link', onclick: () => navigator.clipboard?.writeText(a.url) })),
-        $('div', { className: 'row' }, $('span', { className: 'grow' }), $('button', { textContent: 'Done', onclick: () => dlg.close() })))
+    // The login being typed, and the role beside it, are the same two fields
+    // every time: the redraw that each change causes must not clear them.
+    const who = $('input', { placeholder: 'tailnet login (email)' }), as = roles('view')
+    // A change that did not take says so, and shows what is still true.
+    const patch = async body => {
+      try {
+        a = await api('PATCH', '/a/' + id, body)
+      } catch (e) {
+        alert('Could not change who this is shared with: ' + e.message)
+      }
+      draw()
     }
+    const draw = () => reflow(dlg, () => fill(dlg,
+      $('h3', { textContent: `Share “${a.title}”` }),
+      $('label', { className: 'row' }, 'Everyone on the tailnet', $('span', { className: 'grow' }),
+        $('select', { onchange: e => patch({ access: e.target.value }) },
+          $('option', { value: 'private', textContent: 'no access', selected: a.access === 'private' }),
+          $('option', { value: 'tailnet', textContent: 'can view', selected: a.access === 'tailnet' }))),
+      $('div', { className: 'row' }, $('span', { className: 'hush', textContent: a.owner }), $('span', { className: 'grow' }), $('span', { className: 'dim', textContent: 'owner' })),
+      Object.entries(a.grants || {}).map(([login, r]) => $('div', { className: 'row' }, $('span', { className: 'hush', textContent: login }), $('span', { className: 'grow' }),
+        roles(r, e => patch({ grants: { [login]: e.target.value } })),
+        $('button', { textContent: 'Remove', onclick: () => patch({ grants: { [login]: null } }) }))),
+      $('div', { className: 'row' }, who, as, $('button', { className: 'go', textContent: 'Add', onclick: () => who.value.trim() && patch({ grants: { [who.value.trim()]: as.value } }) })),
+      $('div', { className: 'row' }, $('input', { className: 'hush', value: a.url, readOnly: true }), copyButton('Copy link', a.url)),
+      $('div', { className: 'row' }, $('span', { className: 'grow' }), $('button', { textContent: 'Done', onclick: () => dlg.close() }))))
     draw()
     dlg.addEventListener('close', () => (dlg.remove(), drawBar()))
     document.body.append(dlg)
