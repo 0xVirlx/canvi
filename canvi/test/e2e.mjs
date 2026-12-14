@@ -544,6 +544,8 @@ await test('the skills ship inside the binary, and install.sh sets a machine up 
   for (const args of [[url], [url], []]) assert.match(install(...args), /ok +server reachable/)
   assert.match(read('.claude/skills/canvi/SKILL.md'), /canvi publish/)
   assert.match(read('.codex/skills/canvi-deploy/SKILL.md'), /install\.sh server/)
+  assert.match(read('.claude/skills/canvi-design/SKILL.md'), /name: canvi-design[\s\S]*canvi brief/) // designing, in every harness that is there
+  assert.ok(existsSync(join(home, '.codex/skills/canvi-design/SKILL.md')))
   assert.ok(existsSync(join(home, '.agents/skills/canvi/SKILL.md')) && !existsSync(join(home, '.pi'))) // the shared folder always, a harness only if it is there
   assert.ok(read('.claude/CLAUDE.md').startsWith('Mine.\n') && read('.claude/CLAUDE.md').split('canvi:begin').length === 2) // the rule once, after what was there
   assert.equal(read('.config/canvi/url').trim(), url)
@@ -1460,6 +1462,87 @@ await test('tailnet backup: verified copies, retention and restore beside live d
   await p.waitFor(`!!document.querySelector('.backup-link')`)
   await p.eval(`document.querySelector('.backup-link').click()`)
   await p.waitFor(`document.querySelector('dialog[open]')?.textContent.includes('canvi backup')`)
+  await p.close()
+})
+
+// ---------------------------------------------------------------- the catalogue, a brief and a design system
+
+await test('the catalogue: six templates, six styles, the design skill, and a briefed canvas that lints clean', () => {
+  const templates = canvi(['templates'])
+  for (const id of ['landing', 'dashboard', 'mobile-app', 'deck', 'report', 'portfolio']) assert.match(templates, new RegExp('^' + id + '\\s', 'm'))
+  assert.equal(templates.trim().split('\n').length, 6) // the listing is the catalogue: nothing is invented, nothing is missing
+  const styles = canvi(['styles'])
+  for (const id of ['swiss', 'editorial', 'saas-dark', 'industrial', 'organic', 'brutalist']) assert.match(styles, new RegExp('^' + id + '\\s', 'm'))
+  assert.equal(styles.trim().split('\n').length, 6)
+  assert.match(canvi(['skill', 'design']), /^name: canvi-design$/m) // how to design, not only how to publish
+  // A template, a style and a brief in one command: a canvas that is already v1.
+  const out = canvi(['new', '--template', 'mobile-app', '--style', 'swiss', '--title', 'Shop MVP', '--brief', 'Goal: launch mobile checkout'])
+  const id = idOf(out)
+  assert.match(out, /version: 1/)
+  const files = canvi(['get', id])
+  for (const name of ['project/canvas.json', 'project/Home.html', 'project/tokens.css', 'project/DESIGN.md', 'project/BRIEF.md']) assert.ok(files.includes('file: ' + name + ' '), name + ' is missing from\n' + files)
+  assert.match(canvi(['get', id, 'project/canvas.json']), /"title": "Shop MVP"/)
+  assert.match(canvi(['get', id, 'project/tokens.css']), /--accent: #e11d48/) // the style asked for, over the one the template was drawn in
+  assert.match(canvi(['get', id, 'project/BRIEF.md']), /launch mobile checkout/)
+  assert.match(canvi(['brief', id]), /--- project\/BRIEF\.md[\s\S]*launch mobile checkout[\s\S]*--- project\/DESIGN\.md[\s\S]*# Swiss Minimal/)
+  assert.match(canvi(['lint', id]), /^ok: 3 artboards checked, 0 errors, 0 warnings$/m) // and it is already clean, before anyone touches it
+})
+
+let shop // the canvas the gallery makes, and the one its design rail reads
+
+await test('the template gallery starts a canvas, and its tokens reach every artboard without entering one', async () => {
+  const p = await browser.open(url + '/')
+  await p.waitFor(`!!document.querySelector('aside.side .from-template')`)
+  await p.eval(`(() => { const menu = document.querySelector('aside.side details.pop'); menu.open = true; menu.querySelector('.from-template').click() })()`)
+  await p.waitFor(`!!document.querySelector('dialog.tpl-dialog[open]') && document.querySelectorAll('.tpl-card').length === 6 && document.querySelectorAll('.style-chip').length === 6`)
+  assert.deepEqual(await p.eval(`[...document.querySelectorAll('.tpl-card')].map(c => c.dataset.tpl).sort()`), ['dashboard', 'deck', 'landing', 'mobile-app', 'portfolio', 'report'])
+  assert.deepEqual(await p.eval(`[...document.querySelectorAll('.style-chip')].map(c => c.dataset.style).sort()`), ['brutalist', 'editorial', 'industrial', 'organic', 'saas-dark', 'swiss'])
+  await p.eval(`(() => {
+    const dlg = document.querySelector('.tpl-dialog')
+    dlg.querySelector('.tpl-card[data-tpl="landing"]').click()
+    dlg.querySelector('.style-chip[data-style="brutalist"]').click() // after the card, whose own style it replaces
+    dlg.querySelector('input[aria-label="Title"]').value = 'Launch'
+    dlg.querySelector('details.tpl-brief').open = true
+    dlg.querySelector('input[aria-label="Goal"]').value = 'Turn visitors into paying teams'
+    dlg.querySelector('.tpl-actions button.go').click()
+  })()`)
+  await p.waitFor(`/^\\/a\\/\\w+$/.test(location.pathname) && !document.querySelector('.tpl-dialog')`)
+  shop = (await p.eval(`location.pathname`)).split('/').pop()
+  // Landing draws its two artboards in a browser frame, and the files are what the dialog said.
+  await p.waitForFrame(`document.querySelectorAll('.board').length === 2 && [...document.querySelectorAll('.board')].every(b => b.classList.contains('frame-browser'))`)
+  assert.match(canvi(['get', shop, 'project/canvas.json']), /"title": "Launch"/)
+  assert.match(canvi(['get', shop, 'project/tokens.css']), /--accent: #1a4cff/)
+  assert.match(canvi(['get', shop, 'project/BRIEF.md']), /Turn visitors into paying teams/)
+  // Tokens: the panel writes project/tokens.css, and every artboard picks the change up live.
+  const tokens = title => `[...document.querySelectorAll('.board')].find(b => b.querySelector('.label').textContent === ${JSON.stringify(title)}).querySelector('.surface').shadowRoot.querySelector('style[data-tokens]').textContent`
+  await p.frame(`document.getElementById('tokens').click()`)
+  await p.waitForFrame(`[...document.querySelectorAll('#panel .tok')].some(t => t.querySelector('.n')?.textContent === 'accent')`)
+  assert.match(await p.frame(tokens('Hero and features')), /--accent: #1a4cff/)
+  await p.frame(`(() => { const row = [...document.querySelectorAll('#panel .tok')].find(t => t.querySelector('.n').textContent === 'accent'), hex = row.querySelector('input.hex'); hex.value = '#00c853'; hex.dispatchEvent(new Event('input')); hex.dispatchEvent(new Event('change')) })()`)
+  assert.match(await p.frame(tokens('Hero and features')), /--accent: #00c853/) // live, before anything is saved
+  await until('the design tokens to be saved', async () => /--accent: #00c853/.test(canvi(['get', shop, 'project/tokens.css'])))
+  await p.waitForFrame(`/^Saved/.test(document.getElementById('status').textContent)`)
+  assert.doesNotMatch(canvi(['get', shop, 'project/Hero.html']), /data-tokens|data-fixed/) // a token is never saved into an artboard
+  await p.close()
+})
+
+await test('the design rail: Load brief fills the composer unsent, and 3 directions adds to it', async () => {
+  const p = await browser.open(`${url}/a/${shop}`)
+  const compose = `document.querySelector('.agent-composer')?.value`
+  await p.waitFor(`[...document.querySelectorAll('.tools button')].some(b => b.textContent.trim().startsWith('Chat'))`)
+  await p.eval(`[...document.querySelectorAll('.tools button')].find(b => b.textContent.trim().startsWith('Chat')).click()`)
+  await p.waitFor(`[...document.querySelectorAll('.chat-quick button')].some(b => b.textContent === 'Load brief') && !!document.querySelector('.agent-composer')`)
+  await p.eval(`[...document.querySelectorAll('.chat-quick button')].find(b => b.textContent === 'Load brief').click()`)
+  await p.waitFor(`${compose}.includes('Turn visitors into paying teams')`)
+  const brief = await p.eval(compose)
+  assert.match(brief, /from project\/BRIEF\.md/)
+  assert.match(brief, /canvi lint/) // and it says how to check the work before publishing
+  assert.equal(canvi(['chat', 'ls', shop]), '') // filled in, never sent: the prompt waits for a person
+  await p.eval(`[...document.querySelectorAll('.chat-quick button')].find(b => b.textContent === '3 directions').click()`)
+  await p.waitFor(`${compose}.includes('Explore three genuinely different visual directions')`)
+  const both = await p.eval(compose)
+  assert.ok(both.startsWith(brief) && both.length > brief.length) // what was written stays, the prompt goes under it
+  assert.equal(canvi(['chat', 'ls', shop]), '')
   await p.close()
 })
 

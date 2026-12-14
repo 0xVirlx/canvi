@@ -1,0 +1,12 @@
+{
+  "title": "The 2025 onboarding audit",
+  "boards": {
+    "Summary.html": {"x": 0, "y": 0, "w": 900, "h": 1160, "title": "Summary", "frame": "none"},
+    "Findings.html": {"x": 980, "y": 0, "w": 900, "h": 1160, "title": "Findings", "frame": "none"}
+  },
+  "order": ["Summary.html", "Findings.html"],
+  "notes": {
+    "n1": {"x": 0, "y": -240, "text": "Executive report", "kind": "title1"},
+    "n2": {"x": 980, "y": -140, "w": 300, "text": "Pages are 900×1160 so they print as A4 without rescaling.", "fill": "blue"}
+  }
+}

@@ -32,6 +32,7 @@
   const NOTE_W = 220, MIN_ZOOM = 0.02, MAX_ZOOM = 4 // 0.02 shows a forty-slide deck whole on a phone
   const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, finite(v, lo)))
 
+  const FRAMES = ['none', 'browser', 'iphone']
   const cleanBoard = f => {
     const o = f && typeof f === 'object' ? f : {}, out = { ...o }
     out.x = finite(o.x)
@@ -39,6 +40,10 @@
     out.w = Math.max(1, finite(o.w, deck ? 1280 : 640))
     out.h = Math.max(1, finite(o.h, deck ? 720 : 400))
     if (o.title != null) out.title = String(o.title)
+    // A device frame is decoration drawn around the artboard (`browser` or
+    // `iphone`); it never changes x, y, w or h, so a file that writes nonsense
+    // here gets the plain artboard rather than a broken one.
+    if (o.frame != null) { const frame = String(o.frame).trim().toLowerCase(); out.frame = FRAMES.includes(frame) ? frame : 'none' }
     return out
   }
   const cleanNote = n => {
@@ -80,11 +85,26 @@
   const PLAY = '<svg viewBox="0 0 16 16" width="1em" height="1em" aria-hidden="true"><path d="M4.5 2.8v10.4L13 8z" fill="currentColor"/></svg>'
   const SMALL = 120, TINY = 48 // on-screen widths, in px: below SMALL a canvas opens on its first artboard; below TINY an artboard shows no name
   const BLANK = '<div style="padding: 32px; display: flex; flex-direction: column; gap: 12px">\n<h1 style="margin: 0; font-size: 32px">Heading</h1>\n<p style="margin: 0">A line of text.</p>\n</div>\n'
+  // The ten tokens a canvas starts from when it has no project/tokens.css. They
+  // match the design-systems/ vocabulary and are only written on purpose.
+  const TOKENS = [
+    ['--bg', '#ffffff'], ['--fg', '#111111'], ['--surface', '#f4f4f2'],
+    ['--muted', '#666666'], ['--accent', '#e11d48'], ['--on-accent', '#ffffff'],
+    ['--border', '#e5e5e3'], ['--radius', '8px'],
+    ['--font-body', 'Inter, system-ui, sans-serif'], ['--font-display', 'Inter, system-ui, sans-serif'],
+  ]
+  const DEFAULT_TOKENS = ':host {\n' + TOKENS.map(([n, v]) => `  ${n}: ${v};`).join('\n') + '\n}\n'
 
   let index, base, version
   const boards = new Map() // file name -> { el, label, host, root, pre, post, hash, dirty, rev }
   const removed = new Set()
   let sel = null, selBoard = null, selNote = null, editing = null
+  // project/tokens.css, kept exactly like an artboard: the source as it stands,
+  // the hash of the version last seen on the server, whether there are edits
+  // that have not been saved, and a counter that says whether an edit landed
+  // while a save was in flight.
+  let tokensSrc = '', tokensHash = null, tokensDirty = false, tokensRev = 0, tokWarn = ''
+  let tokensOpen = false, designNotes = null, notesOpen = false, rawOpen = false, playRoot = null
   let deck = false, zoom = 1, px = 60, py = 80, undo = [], redo = [], timer, writing = false
   let at = 0 // which artboard the stepper is on, as an index into order
   let space = false, panned = 0 // space held grabs the canvas; panned remembers when a drag was a pan
@@ -118,9 +138,105 @@
       fixed = h ? `<span data-fixed hidden>${h[1].replace(/(^|[\s,}])body(?=[\s,{.:])/g, '$1:host')}</span>` : ''
     }
     b.root.innerHTML = `<style data-fixed>${BASE}</style>${fixed}${body}`
+    paintTokens(b.root) // tokens first, so an artboard's own styles still win
     for (const l of b.root.querySelectorAll('link[href^="https://fonts.googleapis.com/"]')) // fonts only register at document level
       if (!document.head.querySelector(`link[href="${l.href}"]`)) document.head.append(l.cloneNode())
     return b
+  }
+
+  // ---- tokens.css
+  //
+  // project/tokens.css is the design system's custom properties, in one :host
+  // block. It reaches every artboard through a <style data-fixed data-tokens> in
+  // its shadow root, so the editor's own styles and the artboard's styles stay
+  // apart. It is built with textContent, never by pasting CSS into a template
+  // string: a token value is data, and data must not become markup. data-fixed
+  // means serialize() drops it, so it can never be saved into an artboard.
+  function paintTokens(root) {
+    const el = root.querySelector('style[data-tokens]')
+    if (!tokensSrc) return void el?.remove()
+    if (el) { if (el.textContent !== tokensSrc) el.textContent = tokensSrc; return }
+    const style = document.createElement('style'),
+      base = root.querySelector('style[data-fixed]')
+    style.setAttribute('data-fixed', '')
+    style.setAttribute('data-tokens', '')
+    style.textContent = tokensSrc
+    root.insertBefore(style, base ? base.nextSibling : root.firstChild)
+  }
+
+  // Repaint tokens in every mounted artboard and in Play, in place: no remount,
+  // so a tweak never loses the selection, the caret or a scroll position.
+  function applyTokens() {
+    for (const [, b] of boards) paintTokens(b.root)
+    if (playRoot) paintTokens(playRoot)
+  }
+
+  // The :host block of tokens.css, as offsets into the file. Everything the panel
+  // reads and writes lives here, so media queries, comments and any other rule
+  // are never touched.
+  function hostBlock(src) {
+    const m = /(?:^|[\s,;{}]):host(?:\([^)]*\))?\s*\{/.exec(src)
+    if (!m) return null
+    const bodyStart = m.index + m[0].length, bodyEnd = src.indexOf('}', bodyStart)
+    if (bodyEnd < 0) return null
+    return { bodyStart, bodyEnd, body: src.slice(bodyStart, bodyEnd) }
+  }
+
+  // The `--name: value` declarations of that block, each with where it sits in
+  // the file, so an edit can replace exactly one of them. Comments are skipped
+  // and a value may hold commas, parentheses or slashes (a font stack, a shadow).
+  function declarations(body, offset) {
+    const out = []
+    let i = 0, start = 0
+    const take = end => {
+      const raw = body.slice(start, end), lead = /^\s*/.exec(raw)[0]
+      // The trailing whitespace is captured apart, so a declaration ends where
+      // its value ends: what follows a last line without a semicolon is put back.
+      const m = /^(--[A-Za-z0-9_-]+)\s*:\s*([\s\S]*?)(\s*)$/.exec(raw.slice(lead.length))
+      if (m) out.push({ name: m[1], value: m[2], lead, from: offset + start, to: offset + start + lead.length + m[0].length - m[3].length })
+    }
+    while (i < body.length) {
+      const c = body[i]
+      if (c === '/' && body[i + 1] === '*') {
+        const e = body.indexOf('*/', i + 2), j = e < 0 ? body.length : e + 2
+        // A comment standing between two declarations belongs to neither: the
+        // next one starts after it, so writing a value never eats the comment.
+        if (!body.slice(start, i).trim()) start = j
+        i = j
+        continue
+      }
+      if (c === '(') { // a value's own parentheses never end a declaration
+        let d = 1, j = i + 1
+        while (j < body.length && d) { if (body[j] === '(') d++; else if (body[j] === ')') d--; j++ }
+        i = j
+        continue
+      }
+      i++
+      if (c === ';') { take(i - 1); start = i }
+    }
+    take(body.length)
+    return out
+  }
+
+  const tokensOf = () => {
+    const hb = hostBlock(tokensSrc)
+    return hb ? declarations(hb.body, hb.bodyStart) : []
+  }
+  const tokenValue = name => tokensOf().find(d => d.name === name)?.value ?? ''
+
+  // Writes one token, and only that one: the file keeps its comments, its other
+  // rules and the rest of its formatting.
+  function setToken(name, raw) {
+    const value = String(raw == null ? '' : raw).trim()
+    const hb = hostBlock(tokensSrc)
+    if (!hb) return void (tokensSrc = `:host {\n  ${name}: ${value};\n}\n` + tokensSrc)
+    const decl = declarations(hb.body, hb.bodyStart).find(d => d.name === name)
+    // The tail starts on the declaration's own `;`, which is replaced with the
+    // one this line ends in: no token ever ends up with two of them.
+    if (decl) return void (tokensSrc = tokensSrc.slice(0, decl.from) + decl.lead + name + ': ' + value + ';' + tokensSrc.slice(decl.to).replace(/^\s*;/, ''))
+    // Not there yet: it becomes the block's last line.
+    const cut = hb.bodyEnd
+    tokensSrc = tokensSrc.slice(0, cut).replace(/\s*$/, '') + `\n  ${name}: ${value};\n` + tokensSrc.slice(cut)
   }
 
   function serialize(name) {
@@ -141,6 +257,11 @@
       const { x, y, w, h } = f
       Object.assign(b.el.style, { left: x + 'px', top: y + 'px', zIndex: index.order.indexOf(name) })
       Object.assign(b.host.style, { width: w + 'px', height: h + 'px' })
+      // The frame is drawn around the host by CSS and never sizes it: `.surface`
+      // keeps its width and height, so #pick, the drag, the pan, the zoom and
+      // the PNG/PDF export all measure exactly what they measured before.
+      b.el.classList.toggle('frame-browser', f.frame === 'browser')
+      b.el.classList.toggle('frame-iphone', f.frame === 'iphone')
       b.name.textContent = f.title || name.replace(/(\.dc)?\.html$/, '')
       b.w = w
     }
@@ -182,7 +303,22 @@
     index = clean({ title: info.title, boards: {}, order: [], notes: {}, ...JSON.parse((await text('canvas.json')) || '{}') })
     if (!index.title) index.title = info.title
     base = norm(index)
-    await Promise.all(index.order.map(async name => (mount(name, (await text(name)) || BLANK).hash = info.files['project/' + name]?.hash)))
+    // tokens.css is read before the first artboard is mounted, so the very first
+    // paint already has the design system in it. Only fetch optional files that
+    // actually exist in this version to avoid needless 404s.
+    const has = p => !!info.files['project/' + p]
+    const [tok, design, brief] = await Promise.all([
+      has('tokens.css') ? text('tokens.css') : null,
+      has('DESIGN.md') ? text('DESIGN.md') : null,
+      has('BRIEF.md') ? text('BRIEF.md') : null,
+    ])
+    tokensSrc = tok || ''
+    tokensHash = info.files['project/tokens.css']?.hash || null
+    tokensDirty = false
+    tokensRev = 0
+    if (design || brief) designNotes = { name: design ? 'DESIGN.md' : 'BRIEF.md', text: design || brief }
+    const srcs = await Promise.all(index.order.map(name => text(name)))
+    index.order.forEach((name, i) => (mount(name, srcs[i] || BLANK).hash = info.files['project/' + name]?.hash))
     layout()
     open()
   }
@@ -196,9 +332,11 @@
   const queue = fn => (chain = chain.then(fn).catch(e => status('Not saved: ' + e.message)))
 
   // A step back is the index as it was and, when one artboard changed, that
-  // artboard's markup. A new edit is where the way forward forks again, so the
-  // redo trail is dropped; the past is capped so a long session cannot grow
-  // without end.
+  // artboard's markup. Tokens ride along in every step: they are one short
+  // string, and Ctrl+Z undoes a token change exactly as it undoes an artboard
+  // one, Ctrl+Shift+Z redoes it. A new edit is where the way forward forks
+  // again, so the redo trail is dropped; the past is capped so a long session
+  // cannot grow without end.
   function remember(step) {
     undo.push(step)
     if (undo.length > KEPT) undo.shift()
@@ -206,28 +344,35 @@
   }
   function change(fn, name) {
     if (!canEdit) return
-    remember({ index: norm(index), name, html: name && boards.get(name).root.innerHTML })
+    remember(here(name))
     fn()
     touch(name)
   }
   function restore(step) {
     index = clean(JSON.parse(step.index))
     if (step.name && boards.has(step.name)) boards.get(step.name).root.innerHTML = step.html
+    if (typeof step.tokens === 'string' && step.tokens !== tokensSrc) { // only token edits carry tokens, so undoing an artboard never overwrites remote tokens
+      tokensSrc = step.tokens
+      tokWarn = ''
+      tokensDirty = true
+      tokensRev++
+    }
+    applyTokens() // a restored artboard came back with the shadow root it had
     select(null)
     touch(step.name)
   }
-  const here = name => ({ index: norm(index), name, html: name && boards.get(name)?.root.innerHTML })
+  const here = (name, withTokens = false) => ({ index: norm(index), name, html: name && boards.get(name)?.root.innerHTML, ...(withTokens ? { tokens: tokensSrc } : {}) })
   function undoStep() {
     if (!undo.length) return
     const step = undo.pop()
-    redo.push(here(step.name))
+    redo.push(here(step.name, typeof step.tokens === 'string'))
     if (redo.length > KEPT) redo.shift()
     restore(step)
   }
   function redoStep() {
     if (!redo.length) return
     const step = redo.pop()
-    undo.push(here(step.name))
+    undo.push(here(step.name, typeof step.tokens === 'string'))
     if (undo.length > KEPT) undo.shift()
     restore(step)
   }
@@ -245,9 +390,12 @@
     const files = {}, revs = new Map()
     for (const [name, b] of boards) if (b.dirty) { files['project/' + name] = serialize(name); revs.set(name, b.rev) }
     for (const name of removed) files['project/' + name] = null
+    const tokRev = tokensRev
+    const writeTok = tokensDirty && !tokWarn
+    if (writeTok) files['project/tokens.css'] = tokensSrc
     const idx = norm(index)
     if (idx !== base) files['project/canvas.json'] = idx
-    if (!Object.keys(files).length) return status('Saved · v' + version)
+    if (!Object.keys(files).length) return status(tokWarn || 'Saved · v' + version)
     status('Saving…')
     writing = true
     try {
@@ -261,7 +409,11 @@
         b.hash = r.files['project/' + name]?.hash
         b.dirty = b.rev !== rev
       }
-      status('Saved · v' + version)
+      if (writeTok) { tokensHash = r.files?.['project/tokens.css']?.hash ?? tokensHash; tokensDirty = tokensRev !== tokRev }
+      // A warning about tokens changed elsewhere stands until a token is edited
+      // again: the bar must not look settled while someone else's file is what
+      // would be saved next.
+      status(tokWarn || 'Saved · v' + version)
     } catch (e) {
       if (e.code !== 'conflict') throw e
       await merge()
@@ -300,6 +452,21 @@
       Object.assign(mount(name, (await text(name)) || BLANK), { hash, dirty: false })
     }
     version = info.version
+    // tokens.css merges as one file. One changed only upstream is taken as it
+    // is; one changed on both sides keeps local edits in place and holds saving
+    // tokens (via tokWarn) until the person edits a token again or reloads, so
+    // neither side is silently lost or overwritten.
+    const tokHash = info.files['project/tokens.css']?.hash || null
+    if (tokHash !== tokensHash) {
+      tokensHash = tokHash
+      if (tokensDirty) {
+        tokWarn = 'Tokens changed remotely — reload to take theirs or edit to save yours'
+      } else {
+        tokensSrc = (await text('tokens.css')) || ''
+        tokensRev = 0
+        applyTokens()
+      }
+    }
     select(null)
     layout()
   }
@@ -314,6 +481,7 @@
 
   function select(el, name, note) {
     if (editing) editing.blur()
+    if (el || name || note) tokensOpen = false // pointing at something else is leaving the tokens panel
     sel = el || null
     selBoard = name || null
     selNote = note || null
@@ -463,6 +631,7 @@
   const STYLES = [['Color', 'color'], ['Background', 'background'], ['Font size', 'fontSize'], ['Weight', 'fontWeight'], ['Padding', 'padding'], ['Gap', 'gap'], ['Radius', 'borderRadius'], ['Width', 'width'], ['Height', 'height']]
 
   function props() {
+    if (tokensOpen && canEdit) return tokenProps()
     const kids = []
     const f = selBoard && index.boards[selBoard], n = selNote && index.notes[selNote]
     if (!canEdit) kids.push($('p', { textContent: 'You can view this canvas. Click a link in an artboard to follow it.' }))
@@ -487,6 +656,12 @@
         field('Title', f.title, v => change(() => (f.title = v))),
         field('Width', f.w, v => change(() => (f.w = Math.max(40, +v || f.w))), 'number'),
         field('Height', f.h, v => change(() => (f.h = Math.max(40, +v || f.h))), 'number'),
+        // The frame is drawn around the artboard by CSS and is not part of its
+        // size, so switching it changes nothing a person has positioned.
+        $('label', { className: 'field' }, $('span', { textContent: 'Frame' }),
+          $('select', { onchange: e => change(() => (e.target.value === 'none' ? delete f.frame : (f.frame = e.target.value))) },
+            [['none', 'None'], ['browser', 'Browser'], ['iphone', 'iPhone']].map(([v, l]) =>
+              $('option', { value: v, textContent: l, selected: (f.frame || 'none') === v })))),
         $('div', { className: 'row' }, button('Show', () => focus(selBoard)), button('Play', () => playFrom(selBoard)), button('Delete artboard', del)))
     } else if (n) {
       kids.push($('h4', { textContent: 'Note' }),
@@ -521,6 +696,130 @@
       })
       select(null)
     } else if (selNote) { const id = selNote; change(() => delete index.notes[id]); select(null) }
+  }
+
+  // ---- the tokens panel
+
+  // One token, one control. Where the file was when the tweak began is what a
+  // single Ctrl+Z goes back to, however many input events a colour picker or a
+  // slider sends on the way: the change is applied as it happens (the artboard
+  // shows the colour while it is being picked), and letting go commits one undo
+  // step and one save.
+  function tweak(name) {
+    let before = null
+    const apply = v => {
+      if (!canEdit) return
+      const was = tokensSrc
+      if (before == null) before = was
+      setToken(name, v)
+      if (tokensSrc === was) return
+      tokWarn = ''
+      tokensDirty = true
+      tokensRev++
+      applyTokens()
+    }
+    const done = v => {
+      if (v != null) apply(v)
+      const from = before
+      before = null
+      if (from == null || tokensSrc === from) return
+      remember({ index: norm(index), tokens: from })
+      touch()
+    }
+    return { apply, done }
+  }
+  const HEX = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i
+  const hex6 = v => (/#[0-9a-f]{3}$/i.test(v) ? '#' + v.slice(1).split('').map(c => c + c).join('') : v).toLowerCase()
+
+  // A colour gets a swatch and a hex box, a px/rem measure a slider and a number,
+  // anything else a plain text box: the control says what kind of value it is.
+  function tokenControls(name, value) {
+    const v = String(value).trim()
+    if (HEX.test(v)) {
+      const t = tweak(name), hex = $('input', { type: 'text', value: v, className: 'hex', spellcheck: false })
+      const swatch = $('input', { type: 'color', value: hex6(v), className: 'swatch', title: name })
+      hex.oninput = () => { if (!HEX.test(hex.value.trim())) return; swatch.value = hex6(hex.value.trim()); t.apply(hex.value.trim()) }
+      hex.onchange = () => (HEX.test(hex.value.trim()) ? t.done() : (hex.value = tokenValue(name))) // a half-typed hex never reaches the file
+      swatch.oninput = () => ((hex.value = swatch.value), t.apply(swatch.value))
+      swatch.onchange = () => t.done()
+      return $('div', { className: 'row nowrap' }, swatch, hex)
+    }
+    const m = /^(-?\d*\.?\d+)(px|rem)$/i.exec(v)
+    if (m) {
+      const t = tweak(name), unit = m[2].toLowerCase(), n = parseFloat(m[1]), step = unit === 'px' ? 1 : 0.25
+      // The slider runs 0–32 as a design medium does, and stretches to reach a
+      // value that is already larger, so opening the panel never lies about it.
+      const range = $('input', { type: 'range', min: 0, max: Math.max(32, Math.ceil(n)), step, value: n, className: 'range', title: name })
+      const num = $('input', { type: 'number', min: 0, step, value: n, className: 'num' })
+      const put = k => ((range.value = Math.min(k, +range.max)), (num.value = k), t.apply(k + unit))
+      range.oninput = () => put(+range.value)
+      range.onchange = () => t.done()
+      num.oninput = () => put(Math.max(0, +num.value || 0))
+      num.onchange = () => t.done()
+      return $('div', { className: 'row nowrap' }, range, num)
+    }
+    const t = tweak(name)
+    return $('input', { type: 'text', value: v, spellcheck: false, oninput: e => t.apply(e.target.value), onchange: () => t.done() })
+  }
+  const tokenRow = (name, value) => $('label', { className: 'field tok' },
+    $('span', { className: 'n', textContent: name.replace(/^--/, ''), title: name }), tokenControls(name, value))
+
+  // The ten defaults, on purpose: either the file does not exist yet, or its
+  // :host block holds no token. Both are one click, one undo step, one save.
+  function seedTokens() {
+    if (!canEdit) return
+    const was = tokensSrc
+    if (!hostBlock(tokensSrc)) tokensSrc = DEFAULT_TOKENS + tokensSrc
+    for (const [n, v] of TOKENS) if (!tokenValue(n)) setToken(n, v)
+    if (tokensSrc === was) return
+    tokWarn = ''
+    tokensDirty = true
+    tokensRev++
+    applyTokens()
+    remember({ index: norm(index), tokens: was })
+    touch()
+    props()
+  }
+
+  function tokenProps() {
+    const kids = [$('h4', { textContent: 'Design tokens' })], decls = tokensOf()
+    if (!tokensSrc) kids.push(
+      $('p', { textContent: 'This canvas has no project/tokens.css. Ten common tokens are ready to start from; every artboard picks them up the moment they exist.' }),
+      $('div', { className: 'row' }, button('Create tokens.css', seedTokens)),
+      $('div', { className: 'toks' }, TOKENS.map(([n, v]) => $('div', { className: 'tok flat' },
+        $('span', { className: 'n', textContent: n.replace(/^--/, '') }), $('span', { className: 'v', textContent: v })))))
+    else if (!decls.length) kids.push(
+      $('p', { textContent: 'tokens.css holds no --token in its :host block to edit here.' }),
+      $('div', { className: 'row' }, button('Add the ten defaults', seedTokens)))
+    else kids.push($('div', { className: 'toks' }, decls.map(d => tokenRow(d.name, d.value))))
+    // The whole file, for what a panel of tokens cannot say: a media query, a
+    // comment, a fourth colour. Edited here it is the same edit, with the same undo.
+    kids.push($('details', { open: rawOpen, ontoggle: e => (rawOpen = e.target.open) },
+      $('summary', { textContent: 'Raw CSS' }),
+      $('textarea', {
+        rows: 10, spellcheck: false, value: tokensSrc,
+        onchange: e => {
+          const was = tokensSrc
+          if (e.target.value === was) return
+          tokensSrc = e.target.value
+          tokWarn = ''
+          tokensDirty = true
+          tokensRev++
+          applyTokens()
+          remember({ index: norm(index), tokens: was })
+          touch()
+        },
+      })))
+    // DESIGN.md or BRIEF.md, when the canvas has one, folded away: the reasoning
+    // behind the tokens, without a second screen of text over the canvas.
+    if (designNotes) kids.push($('details', { className: 'notes', open: notesOpen, ontoggle: e => (notesOpen = e.target.open) },
+      $('summary', { textContent: 'Design notes · ' + designNotes.name }),
+      $('pre', { textContent: designNotes.text.slice(0, 8000) })))
+    kids.unshift($('button', {
+      className: 'close', 'aria-label': 'Close the panel', title: 'Close', textContent: '✕',
+      onclick: () => ((tokensOpen = false), select(null), props()),
+    }))
+    panel.replaceChildren(...kids.filter(Boolean))
   }
 
   // ---- view: pan, zoom, keys
@@ -775,6 +1074,7 @@
   }
   function stop() {
     cur = null
+    playRoot = null
     player.hidden = true
     document.body.classList.remove('playing')
     if (document.fullscreenElement) document.exitFullscreen().catch(() => {})
@@ -782,9 +1082,17 @@
   function show(name, going = 'on') {
     if (going === 'on' && cur && cur !== name) trail.push(cur)
     cur = name
-    const host = $('div', { className: 'frame' }), root = host.attachShadow({ mode: 'open' })
+    // The shadow root sits directly on .frame (clipped), while an outer wrapper
+    // draws any device frame (browser chrome, phone bezel) outside it.
+    const host = $('div', { className: 'frame' }), wrap = $('div', { className: 'pframe-wrap' }, host)
+    const f = index.boards[name], root = host.attachShadow({ mode: 'open' })
     root.innerHTML = boards.get(name).root.innerHTML + `<style data-fixed>:host(.hint) a[href]{outline:2px solid rgba(70,120,255,.85);outline-offset:2px;border-radius:2px}</style>`
+    root.querySelectorAll('style[data-tokens]').forEach(n => n.remove()) // the presentation repaints from the live file below
     root.querySelectorAll('[contenteditable]').forEach(n => n.removeAttribute('contenteditable'))
+    paintTokens(root)
+    playRoot = root
+    wrap.classList.toggle('frame-browser', f.frame === 'browser')
+    wrap.classList.toggle('frame-iphone', f.frame === 'iphone')
     host.addEventListener('click', e => {
       e.preventDefault()
       const href = e.composedPath().find(n => n.tagName === 'A')?.getAttribute('href')
@@ -797,8 +1105,8 @@
       clearTimeout(show.t)
       show.t = setTimeout(() => host.classList.remove('hint'), 700)
     })
-    stage.replaceChildren(host)
-    shownHost = host
+    stage.replaceChildren(wrap)
+    shownHost = wrap
     place()
     const i = index.order.indexOf(name)
     document.getElementById('p-title').textContent = index.boards[name].title || name.replace(/(\.dc)?\.html$/, '')
@@ -810,7 +1118,10 @@
   function place() { // the artboard at the largest size that fits, centred
     if (!cur || !shownHost) return
     const f = index.boards[cur], pad = innerWidth <= 720 ? 0 : 32
-    const k = Math.min((stage.clientWidth - pad * 2) / f.w, (stage.clientHeight - pad * 2) / f.h)
+    // A frame is drawn outside the artboard, so what it takes has to come off
+    // the fit too: a phone presenting a phone must not cut its own bezel open.
+    const bezel = f.frame === 'iphone' ? 40 : f.frame === 'browser' ? 28 : 0
+    const k = Math.max(0.05, Math.min((stage.clientWidth - pad * 2 - bezel) / f.w, (stage.clientHeight - pad * 2 - bezel) / f.h))
     Object.assign(shownHost.style, { width: f.w + 'px', height: f.h + 'px', transform: `translate(-50%,-50%) scale(${k})` })
   }
   const back = () => trail.length && show(trail.pop(), 'back')
@@ -835,6 +1146,12 @@
   document.addEventListener('fullscreenchange', () => !document.fullscreenElement && deck && cur && stop())
   document.getElementById('add-board').onclick = addBoard
   document.getElementById('add-note').onclick = addNote
+  // Tokens is a mode of the panel, not a selection: it clears what was selected
+  // and shows the design system instead. Hidden in view-only mode, where nothing
+  // in it could be changed.
+  const openTokens = () => (select(null), (tokensOpen = true), props())
+  document.getElementById('tokens').onclick = openTokens
+  document.getElementById('m-tokens').onclick = openTokens
   document.getElementById('fit').onclick = () => fit()
   document.getElementById('in').onclick = () => zoomBy(1.25)
   document.getElementById('out').onclick = () => zoomBy(0.8)

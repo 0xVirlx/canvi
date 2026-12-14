@@ -38,7 +38,7 @@ import (
 	"unicode"
 )
 
-//go:embed web types skills
+//go:embed web types skills templates design-systems
 var assets embed.FS
 
 // A manifest is named by a type Go has none of, and the shell's copy under /_/
@@ -198,6 +198,7 @@ func (sv *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/machines", sv.api(0, sv.machines.list))
 	mux.HandleFunc("POST /api/machines/heartbeat", sv.api(0, sv.machines.heartbeat))
 	mux.HandleFunc("GET /api/a", sv.api(0, sv.list))
+	mux.HandleFunc("GET /api/catalog", sv.api(0, sv.catalog))
 	mux.HandleFunc("POST /api/a", sv.api(0, sv.create))
 	mux.HandleFunc("GET /api/a/{id}", sv.api(1, sv.get))
 	mux.HandleFunc("PATCH /api/a/{id}", sv.api(4, sv.patch))
@@ -382,8 +383,21 @@ func (sv *Server) get(w http.ResponseWriter, r *http.Request, c *ctx) {
 
 // create makes an empty artifact, or one layered on a type. For a type it
 // returns the type's SKILL.md, so the agent learns the format as it creates.
+//
+// It can also start from a template and a style, and carry a brief: the files
+// they bring are written into the same first version, under project/, so the
+// artifact is drawn from its first moment rather than born blank and patched.
+// Everything a request names is checked against the embedded catalogue before
+// the artifact exists: a refused name leaves nothing behind.
 func (sv *Server) create(w http.ResponseWriter, r *http.Request, c *ctx) {
-	var in struct{ Title, Type, Folder string }
+	var in struct {
+		Title    string
+		Type     string
+		Folder   string
+		Template string
+		Style    string
+		Brief    json.RawMessage
+	}
 	folder, named := "", false
 	if err := json.NewDecoder(r.Body).Decode(&in); err != nil && err != io.EOF {
 		fail(w, 400, "bad JSON")
@@ -392,18 +406,28 @@ func (sv *Server) create(w http.ResponseWriter, r *http.Request, c *ctx) {
 		fail(w, 400, "a folder is a name of one line, 100 characters at most")
 		return
 	}
-	m := &Meta{Title: in.Title, Owner: c.login, Access: "private", Type: in.Type, Folder: folder}
+	brief, err := parseBrief(in.Brief)
+	if err != nil {
+		failErr(w, err)
+		return
+	}
+	typ, seed, err := buildSeedFiles(in.Type, in.Title, in.Template, in.Style, brief)
+	if err != nil {
+		failErr(w, err)
+		return
+	}
+	m := &Meta{Title: in.Title, Owner: c.login, Access: "private", Type: typ, Folder: folder}
 	if m.Title == "" {
 		m.Title = "Untitled"
 	}
 	out := map[string]any{}
 	var layer string
-	if in.Type != "" {
-		t, err := sv.st.Meta(in.Type)
+	if m.Type != "" {
+		t, err := sv.st.Meta(m.Type)
 		// Only a type can be layered on: its files are public by design. Layering
 		// on someone's artifact would keep reading it after access was withdrawn.
 		if err != nil || t.Type != "type" || role(t, c.login) == 0 || t.Head == 0 {
-			fail(w, 400, "unknown type "+in.Type)
+			fail(w, 400, "unknown type "+m.Type)
 			return
 		}
 		layer = t.ID + "@0" // follows the type, so editor fixes reach every artifact made from it
@@ -413,12 +437,41 @@ func (sv *Server) create(w http.ResponseWriter, r *http.Request, c *ctx) {
 			}
 		}
 	}
+	// The files a template, a style and a brief bring, as blobs. They are named
+	// by nothing until the commit below, and gc sweeps any left by a failure.
+	put := map[string]File{}
+	for p, b := range seed {
+		f, err := sv.st.PutBlob(bytes.NewReader(b))
+		if err != nil {
+			failErr(w, err)
+			return
+		}
+		put[p] = f
+	}
 	if err := sv.st.Create(m); err != nil {
 		failErr(w, err)
 		return
 	}
-	if layer != "" {
-		if _, err := sv.st.Commit(m.ID, Commit{Layer: layer, By: c.login, Actor: c.actor, Msg: "Created from " + in.Type}); err != nil {
+	if layer != "" || len(put) > 0 {
+		msg := "Created from " + m.Type
+		style := strings.TrimSpace(in.Style)
+		switch {
+		case in.Template != "":
+			msg = "Started from the " + strings.TrimSpace(in.Template) + " template"
+			if style != "" {
+				msg += " in " + style
+			}
+		case len(put) > 0:
+			started := []string{}
+			if style != "" {
+				started = append(started, "the "+style+" style")
+			}
+			if brief != "" {
+				started = append(started, "a brief")
+			}
+			msg = "Started from " + strings.Join(started, " and ")
+		}
+		if _, err := sv.st.Commit(m.ID, Commit{Layer: layer, Put: put, By: c.login, Actor: c.actor, Msg: msg}); err != nil {
 			failErr(w, err)
 			return
 		}

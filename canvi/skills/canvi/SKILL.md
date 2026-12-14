@@ -222,3 +222,34 @@ before writing anything: each type stores its content differently (files for
 
 A link in a page to another site is not followed: the viewer is shown where
 it leads and opens it themselves. Link to other artifacts by their URL.
+
+## Starting points and design systems
+
+A design canvas can start from a template and a style instead of a blank page:
+
+```
+canvi templates                # landing, dashboard, mobile-app, deck, report, portfolio
+canvi styles                   # swiss, editorial, saas-dark, industrial, organic, brutalist
+canvi new design --title "Onboarding" --template mobile-app --style organic
+```
+
+`--template` copies its artboards, its `canvas.json` and the links between them;
+`--style` writes `project/tokens.css` (ten colours and type variables) and
+`project/DESIGN.md` (how that style is used, and what it avoids). Leave either
+out for the plain canvas.
+
+A canvas also carries `project/BRIEF.md`: who it is for, what it must do. It is
+the file a design pass reads first and writes back to.
+
+```
+canvi brief ID                 # print the brief
+canvi lint DIR|ID              # frames, sizes, palette, contrast, slide type, links
+canvi skill design             # how to design in Canvi, printed
+```
+
+Run `canvi lint` on what you are about to publish: it catches a missing `frame`
+in `canvas.json`, a slide under 24 px, a link to a file that does not exist and
+colours outside the tokens. `tokens.css`, `DESIGN.md` and `BRIEF.md` all live
+under `project/`, so `--replace` deletes any of them you do not send with the
+publish. Publish without `--replace`, or always send all three.
+

@@ -1,0 +1,10 @@
+{
+  "id": "brutalist",
+  "name": "Neo Brutalist",
+  "summary": "Black outlines, electric blue fills, oversized type, and deliberately raw structure.",
+  "bg": "#f4f4f4",
+  "fg": "#0a0a0a",
+  "surface": "#ffffff",
+  "accent": "#1a4cff",
+  "fonts": "Arial Black / Space Mono"
+}

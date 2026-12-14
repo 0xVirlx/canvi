@@ -1,0 +1,12 @@
+{
+  "title": "Mira Okonkwo — portfolio",
+  "boards": {
+    "Index.html": {"x": 0, "y": 0, "w": 1280, "h": 820, "title": "Index", "frame": "browser"},
+    "CaseStudy.html": {"x": 1360, "y": 0, "w": 1280, "h": 820, "title": "Northbound Coffee", "frame": "browser"}
+  },
+  "order": ["Index.html", "CaseStudy.html"],
+  "notes": {
+    "n1": {"x": 0, "y": -240, "text": "Portfolio", "kind": "title1"},
+    "n2": {"x": 1360, "y": -240, "w": 280, "text": "One case study is worth more than five thumbnails. The link wires them in Play.", "fill": "pink"}
+  }
+}

@@ -1,0 +1,10 @@
+{
+  "id": "editorial",
+  "name": "Editorial Print",
+  "summary": "Warm paper, serif display type, and column rules borrowed from print magazines.",
+  "bg": "#f7f3ea",
+  "fg": "#17130e",
+  "surface": "#efe7d8",
+  "accent": "#a3402a",
+  "fonts": "Iowan Old Style / Georgia + Avenir Next"
+}

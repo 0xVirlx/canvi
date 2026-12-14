@@ -1,0 +1,96 @@
+<style>
+:host { background: var(--bg, #f3f5ef); color: var(--fg, #1f2a20); font-family: var(--font-body, "Nunito Sans", system-ui, sans-serif) }
+a { color: inherit; text-decoration: none }
+</style>
+<div style="height: 100%; box-sizing: border-box; display: flex; flex-direction: column; background: var(--bg, #f3f5ef); color: var(--fg, #1f2a20)">
+
+  <div style="display: flex; align-items: center; justify-content: space-between; padding: 14px 22px 4px; font-size: 12px; font-weight: 600; color: var(--muted, #64705f)">
+    <span>9:41</span>
+    <span style="display: flex; gap: 5px; align-items: center">
+      <svg width="16" height="11" viewBox="0 0 16 11" fill="none" aria-hidden="true"><path d="M1 8.5V10M5 6.5V10M9 4V10M13 1V10" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"></path></svg>
+      <svg width="15" height="11" viewBox="0 0 15 11" fill="none" aria-hidden="true"><rect x="0.8" y="0.8" width="10.4" height="9.4" rx="2.4" stroke="currentColor" stroke-width="1.4"></rect><rect x="3" y="3" width="6" height="5" rx="1" fill="currentColor"></rect><path d="M13 4v3" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"></path></svg>
+    </span>
+  </div>
+
+  <div style="flex: 1; overflow: hidden; display: flex; flex-direction: column; gap: 22px; padding: 16px 22px 0">
+
+    <div style="display: flex; align-items: center; gap: 14px">
+      <span style="width: 62px; height: 62px; flex: none; border-radius: 999px; background: var(--accent, #4b7b52); color: var(--on-accent, #f7faf5); display: flex; align-items: center; justify-content: center; font-family: var(--font-display, Georgia); font-size: 22px; font-weight: 500">IO</span>
+      <div style="display: flex; flex-direction: column; gap: 3px">
+        <h1 style="margin: 0; font-family: var(--font-display, Georgia); font-size: 22px; font-weight: 500; line-height: 1.2">Ines Okafor</h1>
+        <p style="margin: 0; font-size: 13px; color: var(--muted, #64705f)">Cooking for 2 &middot; Lisbon</p>
+      </div>
+    </div>
+
+    <section style="display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px">
+      <div style="display: flex; flex-direction: column; gap: 3px; align-items: center; padding: 14px 8px; background: var(--surface, #e6ebe0); border-radius: var(--radius, 20px)">
+        <span style="font-family: var(--font-display, Georgia); font-size: 24px; font-weight: 500">42</span>
+        <span style="font-size: 11px; font-weight: 600; letter-spacing: 0.04em; color: var(--muted, #64705f)">Saved</span>
+      </div>
+      <div style="display: flex; flex-direction: column; gap: 3px; align-items: center; padding: 14px 8px; background: var(--surface, #e6ebe0); border-radius: var(--radius, 20px)">
+        <span style="font-family: var(--font-display, Georgia); font-size: 24px; font-weight: 500">18</span>
+        <span style="font-size: 11px; font-weight: 600; letter-spacing: 0.04em; color: var(--muted, #64705f)">Cooked</span>
+      </div>
+      <div style="display: flex; flex-direction: column; gap: 3px; align-items: center; padding: 14px 8px; background: var(--surface, #e6ebe0); border-radius: var(--radius, 20px)">
+        <span style="font-family: var(--font-display, Georgia); font-size: 24px; font-weight: 500">12</span>
+        <span style="font-size: 11px; font-weight: 600; letter-spacing: 0.04em; color: var(--muted, #64705f)">Week streak</span>
+      </div>
+    </section>
+
+    <section style="display: flex; flex-direction: column; gap: 10px">
+      <h2 style="margin: 0; font-size: 12px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted, #64705f)">Dietary preferences</h2>
+      <div style="display: flex; flex-direction: column; background: var(--surface, #e6ebe0); border-radius: var(--radius, 20px); padding: 4px 16px">
+        <div style="display: flex; align-items: center; justify-content: space-between; padding: 13px 0; border-bottom: 1px solid var(--border, #d3dbc9)">
+          <span style="font-size: 14px">Vegetarian</span>
+          <span style="width: 42px; height: 25px; border-radius: 999px; background: var(--accent, #4b7b52); display: flex; align-items: center; justify-content: flex-end; padding: 3px">
+            <span style="width: 19px; height: 19px; border-radius: 999px; background: var(--on-accent, #f7faf5)"></span>
+          </span>
+        </div>
+        <div style="display: flex; align-items: center; justify-content: space-between; padding: 13px 0; border-bottom: 1px solid var(--border, #d3dbc9)">
+          <span style="font-size: 14px">Low dairy</span>
+          <span style="width: 42px; height: 25px; border-radius: 999px; background: var(--bg, #f3f5ef); border: 1px solid var(--border, #d3dbc9); display: flex; align-items: center; justify-content: flex-start; padding: 3px">
+            <span style="width: 19px; height: 19px; border-radius: 999px; background: var(--surface, #e6ebe0)"></span>
+          </span>
+        </div>
+        <div style="display: flex; align-items: center; justify-content: space-between; padding: 13px 0">
+          <span style="font-size: 14px">No shellfish</span>
+          <span style="width: 42px; height: 25px; border-radius: 999px; background: var(--accent, #4b7b52); display: flex; align-items: center; justify-content: flex-end; padding: 3px">
+            <span style="width: 19px; height: 19px; border-radius: 999px; background: var(--on-accent, #f7faf5)"></span>
+          </span>
+        </div>
+      </div>
+      <p style="margin: 0; font-size: 12px; line-height: 1.5; color: var(--muted, #64705f)">Preferences filter the suggestions on Today, never the whole library.</p>
+    </section>
+
+    <section style="display: flex; flex-direction: column; gap: 10px">
+      <h2 style="margin: 0; font-size: 12px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted, #64705f)">Household</h2>
+      <div style="display: flex; flex-direction: column; background: var(--surface, #e6ebe0); border-radius: var(--radius, 20px); padding: 4px 16px">
+        <div style="display: flex; align-items: center; justify-content: space-between; padding: 13px 0; border-bottom: 1px solid var(--border, #d3dbc9)">
+          <span style="font-size: 14px">Shared pantry with Tomas</span>
+          <span style="font-size: 12px; font-weight: 600; color: var(--accent, #4b7b52)">Manage</span>
+        </div>
+        <div style="display: flex; align-items: center; justify-content: space-between; padding: 13px 0">
+          <span style="font-size: 14px">Sunday plan reminder</span>
+          <span style="font-size: 12px; font-weight: 600; color: var(--muted, #64705f)">19:00</span>
+        </div>
+      </div>
+      <span style="font-size: 13px; font-weight: 600; color: var(--muted, #64705f); padding-top: 2px">Sign out</span>
+    </section>
+
+  </div>
+
+  <nav style="display: flex; align-items: center; justify-content: space-around; padding: 14px 22px 26px; border-top: 1px solid var(--border, #d3dbc9); margin-top: 12px">
+    <a href="Home.html" style="display: flex; flex-direction: column; align-items: center; gap: 4px; font-size: 11px; font-weight: 600; color: var(--muted, #64705f)">
+      <svg width="21" height="21" viewBox="0 0 21 21" fill="none" aria-hidden="true"><path d="M3 8.6L10.5 3l7.5 5.6V18H3z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"></path></svg>
+      Today
+    </a>
+    <span style="display: flex; flex-direction: column; align-items: center; gap: 4px; font-size: 11px; font-weight: 600; color: var(--muted, #64705f)">
+      <svg width="21" height="21" viewBox="0 0 21 21" fill="none" aria-hidden="true"><path d="M4 3h5.5a1.5 1.5 0 011.5 1.5V18a2 2 0 00-2-2H4z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"></path><path d="M17 3h-5.5A1.5 1.5 0 0010 4.5V18a2 2 0 012-2h5z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"></path></svg>
+      Recipes
+    </span>
+    <span style="display: flex; flex-direction: column; align-items: center; gap: 4px; font-size: 11px; font-weight: 700; color: var(--accent, #4b7b52)">
+      <svg width="21" height="21" viewBox="0 0 21 21" fill="none" aria-hidden="true"><circle cx="10.5" cy="7" r="3.6" stroke="currentColor" stroke-width="2"></circle><path d="M3.6 18c.8-3.6 3.6-5.4 6.9-5.4S16.6 14.4 17.4 18" stroke="currentColor" stroke-width="2" stroke-linecap="round"></path></svg>
+      Profile
+    </span>
+  </nav>
+</div>

@@ -18,9 +18,21 @@ through them. You write the same files as for a design canvas, under
 
 - Every slide is 1280×720. Lay them in one row, left to right, 80 px apart
   (`x` = 1360 × position). `order` is the presenting order.
+- Slides carry no device: leave `"frame"` off, or send `"frame": "none"`. The
+  other values are for artboards that are not slides — `"iphone"` for a phone
+  screen, `"browser"` for a web page.
 - `notes` holds stickies beside the row: use them for speaker notes or open
   questions (`{"x": 0, "y": 800, "w": 400, "text": "...", "fill": "yellow"}`).
 - Keep every key you are not changing.
+
+A deck also carries `project/tokens.css` (ten custom properties on `:host`:
+`--bg --fg --surface --muted --accent --on-accent --border --radius --font-body
+--font-display`), `project/DESIGN.md` (how the style is used, and what it avoids)
+and `project/BRIEF.md` (who it is for, what it must say). Read them first;
+`canvi brief ID` prints the brief. Artboards read the tokens with a fallback:
+`color: var(--muted, #6c6152)`. `canvi styles` lists the palettes, and
+`canvi templates` lists the starting points: the `deck` template is a four-slide
+review you can publish as it stands and then rewrite.
 
 `project/NN-name.html`, one per slide: an HTML fragment.
 
@@ -54,7 +66,10 @@ canvi publish deck --id ID --msg "First draft"
 ```
 
 To revise: `canvi get ID --dir deck` first (people edit by hand), change the
-files, `canvi publish deck --id ID`. To remove a slide pass
+files, `canvi publish deck --id ID`. Run `canvi lint .` before publishing: it
+reports a slide under 24 px and a link to a slide that does not exist. Send
+`tokens.css`, `DESIGN.md` and `BRIEF.md` with the deck, or publish without
+`--replace`, which deletes every file you did not send. To remove a slide pass
 `--rm project/NN-name.html` and publish a `canvas.json` without it. If the
 publish is refused because the deck changed, pull again and redo your change.
 

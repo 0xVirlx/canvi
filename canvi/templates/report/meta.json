@@ -1,0 +1,8 @@
+{
+  "id": "report",
+  "name": "Executive Report",
+  "type": "design",
+  "summary": "Two-page executive report: summary with key figures, then findings and recommendations.",
+  "defaultStyle": "editorial",
+  "tags": ["report", "research", "print"]
+}

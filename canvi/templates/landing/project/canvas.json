@@ -1,0 +1,12 @@
+{
+  "title": "Product Landing",
+  "boards": {
+    "Hero.html": {"x": 0, "y": 0, "w": 1280, "h": 860, "title": "Hero and features", "frame": "browser"},
+    "Pricing.html": {"x": 1360, "y": 0, "w": 1280, "h": 860, "title": "Pricing", "frame": "browser"}
+  },
+  "order": ["Hero.html", "Pricing.html"],
+  "notes": {
+    "n1": {"x": 0, "y": -240, "text": "Landing", "kind": "title1"},
+    "n2": {"x": 1360, "y": -240, "text": "Every CTA leads somewhere real", "w": 260, "fill": "yellow"}
+  }
+}

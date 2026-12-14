@@ -1,0 +1,61 @@
+<style>
+:host { background: var(--bg, #f7f3ea); color: var(--fg, #17130e); font-family: var(--font-body, "Avenir Next", system-ui, sans-serif) }
+a { color: var(--accent, #a3402a) }
+</style>
+<div style="height: 100%; box-sizing: border-box; display: flex; flex-direction: column; gap: 28px; background: var(--bg, #f7f3ea); color: var(--fg, #17130e); padding: 64px 72px 48px">
+
+  <div style="display: flex; align-items: baseline; justify-content: space-between; padding-bottom: 14px; border-bottom: 2px solid var(--fg, #17130e)">
+    <span style="font-family: var(--font-display, Georgia); font-size: 20px; letter-spacing: 0.04em">Meridian Labs</span>
+    <span style="font-size: 12px; letter-spacing: 0.12em; text-transform: uppercase; color: var(--muted, #6c6152)">Research note 14 &middot; October 2025</span>
+  </div>
+
+  <div style="display: flex; flex-direction: column; gap: 14px">
+    <span style="align-self: flex-start; font-size: 12px; letter-spacing: 0.14em; text-transform: uppercase; color: var(--on-accent, #fbf7ef); background: var(--accent, #a3402a); border-radius: var(--radius, 2px); padding: 5px 10px">Activation</span>
+    <h1 style="margin: 0; font-family: var(--font-display, Georgia); font-size: 52px; line-height: 1.05; letter-spacing: -0.01em; font-weight: 400">The 2025 onboarding audit</h1>
+    <p style="margin: 0; font-family: var(--font-display, Georgia); font-size: 23px; line-height: 1.4; font-style: italic; color: var(--muted, #6c6152); max-width: 640px">Forty-one teams and 112 new accounts: activation does not break at the empty state. It breaks at the first invitation.</p>
+    <p style="margin: 6px 0 0; font-size: 12px; letter-spacing: 0.1em; text-transform: uppercase; color: var(--muted, #6c6152)">By Priya Raman &middot; 18 minute read &middot; Reviewed by Dana Reyes</p>
+  </div>
+
+  <div style="display: grid; grid-template-columns: repeat(3, 1fr); gap: 0; border-top: 1px solid var(--border, #ded3c0); border-bottom: 1px solid var(--border, #ded3c0)">
+    <div style="display: flex; flex-direction: column; gap: 6px; padding: 20px 20px 20px 0">
+      <span style="font-family: var(--font-display, Georgia); font-size: 40px; line-height: 1; font-variant-numeric: tabular-nums">38%</span>
+      <span style="font-size: 13px; line-height: 1.45">reach first value within seven days</span>
+    </div>
+    <div style="display: flex; flex-direction: column; gap: 6px; padding: 20px; border-left: 1px solid var(--border, #ded3c0)">
+      <span style="font-family: var(--font-display, Georgia); font-size: 40px; line-height: 1; font-variant-numeric: tabular-nums">4.1 d</span>
+      <span style="font-size: 13px; line-height: 1.45">median time to the first real answer</span>
+    </div>
+    <div style="display: flex; flex-direction: column; gap: 6px; padding: 20px 0 20px 20px; border-left: 1px solid var(--border, #ded3c0)">
+      <span style="font-family: var(--font-display, Georgia); font-size: 40px; line-height: 1; font-variant-numeric: tabular-nums">31%</span>
+      <span style="font-size: 13px; line-height: 1.45">of trials never invite a second person</span>
+    </div>
+  </div>
+
+  <div style="display: flex; flex-direction: column; gap: 14px">
+    <h2 style="margin: 0; font-size: 13px; letter-spacing: 0.12em; text-transform: uppercase; border-top: 1px solid var(--border, #ded3c0); padding-top: 16px">What we found</h2>
+
+    <div style="display: flex; gap: 14px">
+      <span style="font-family: var(--font-display, Georgia); font-size: 22px; color: var(--accent, #a3402a); line-height: 1.3">1</span>
+      <p style="margin: 0; font-size: 16px; line-height: 1.65"><b style="font-weight: 600">Teams stall alone.</b> Accounts that added a teammate in week one activated at 67%, against 22% for solo trials. Every other difference between cohorts was noise.</p>
+    </div>
+
+    <div style="display: flex; gap: 14px">
+      <span style="font-family: var(--font-display, Georgia); font-size: 22px; color: var(--accent, #a3402a); line-height: 1.3">2</span>
+      <p style="margin: 0; font-size: 16px; line-height: 1.65"><b style="font-weight: 600">The sample project is the wrong first task.</b> Nine of eleven teams replaced it within ten minutes, and four said it made the product look narrower than it is.</p>
+    </div>
+
+    <div style="display: flex; gap: 14px">
+      <span style="font-family: var(--font-display, Georgia); font-size: 22px; color: var(--accent, #a3402a); line-height: 1.3">3</span>
+      <p style="margin: 0; font-size: 16px; line-height: 1.65"><b style="font-weight: 600">Nobody finishes the setup checklist.</b> Median completion is two of six steps. The four steps nobody does are the three we added for our own analytics.</p>
+    </div>
+  </div>
+
+  <p style="margin: 0; font-size: 13px; line-height: 1.65; color: var(--muted, #6c6152); max-width: 620px; padding-top: 4px"><b style="color: var(--fg, #17130e); font-weight: 600">Sample.</b> 41 interviews across 12 industries, plus product analytics for 112 trial workspaces opened between January and September 2025. Quotes are attributed by role only, at the request of the teams involved.</p>
+
+  <blockquote style="margin: auto 0 0; padding: 20px 24px; background: var(--surface, #efe7d8); border-left: 3px solid var(--accent, #a3402a); font-family: var(--font-display, Georgia); font-size: 21px; line-height: 1.45">&ldquo;I stopped at the invite screen because I did not know what my colleague was supposed to do once she joined.&rdquo;<span style="display: block; margin-top: 10px; font-family: inherit; font-size: 12px; letter-spacing: 0.1em; text-transform: uppercase; color: var(--muted, #6c6152); font-style: normal">Operations lead, 240-person manufacturer</span></blockquote>
+
+  <div style="display: flex; align-items: baseline; justify-content: space-between; padding-top: 14px; border-top: 1px solid var(--border, #ded3c0); font-size: 12px; color: var(--muted, #6c6152)">
+    <span>Page 1 of 2</span>
+    <a href="Findings.html" style="text-decoration: none; font-weight: 600">Read the findings &rarr;</a>
+  </div>
+</div>

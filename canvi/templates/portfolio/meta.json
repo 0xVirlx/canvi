@@ -1,0 +1,8 @@
+{
+  "id": "portfolio",
+  "name": "Designer Portfolio",
+  "type": "design",
+  "summary": "Index page with selected work, then a single case study built as blocks.",
+  "defaultStyle": "brutalist",
+  "tags": ["portfolio", "brand", "personal"]
+}

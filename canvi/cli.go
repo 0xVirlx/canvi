@@ -28,7 +28,12 @@ const usage = `canvi: publish pages to the tailnet canvas, and work with them
   publish <file|dir> [--id ID] [--title T] [--folder F] [--msg M] [--caps db,user,artifact]
           [--file dest=src]... [--copy dest=ID[@N]:path]... [--rm path]... [--replace] [--force]
   edit <id> <path> --old TEXT --new TEXT [--all]     change text in one file
-  new <type> --title T [--folder F]                 create from a type (see: canvi ls --types)
+  new [type] --title T [--folder F] [--template ID] [--style ID] [--brief TEXT]
+          create from a type (see: canvi ls --types), from a template, or both
+  templates                                         the starting points a canvas can begin from
+  styles                                            the palettes a canvas can be drawn in
+  brief <id>                                        print a canvas' BRIEF.md and DESIGN.md
+  lint <dir|id>                                     check a canvas before publishing it
   get <id> [path] [--v N] [--dir DIR]               show, print one file, or pull all files
   ls [--q WORDS] [--folder F] [--archived] [--types]   list, or find by name and by what a page says
   mv <id> <folder>      archive <id> [--undo]       file in a folder ("" for none), or put away
@@ -44,7 +49,7 @@ const usage = `canvi: publish pages to the tailnet canvas, and work with them
   comment ls|add|reply|resolve|send <id> [thread] [text] [--on "quoted text"]
   events [--a ID] [--since N]                       stream the event log as JSON lines
   node [--project DIR] [--deliver-cmd PATH]         deliver comments, machine-chat prompts and "send to agent" here
-  skill [deploy]                                    print how an agent should use canvi, or set it up
+  skill [deploy|design]                             print how an agent should use canvi, set it up, or design
   doctor                                            check this machine's wiring
   gc [--data DIR] [--dry-run] [--min-age 1h]        remove blobs no version names
   serve [--data DIR] [--addr 127.0.0.1:7070] [--url URL] [--dev-user NAME]
@@ -81,12 +86,19 @@ func home(parts ...string) string {
 	return filepath.Join(append([]string{h}, parts...)...)
 }
 
-func newClient() *client {
-	u := os.Getenv("CANVI_URL")
-	if u == "" {
-		b, _ := os.ReadFile(home(".config", "canvi", "url"))
-		u = strings.TrimSpace(string(b))
+// serverURL is the address of the canvas this machine talks to: the one the
+// environment names, or the one written in the config file, and nothing at all
+// when neither does.
+func serverURL() string {
+	if u := os.Getenv("CANVI_URL"); u != "" {
+		return u
 	}
+	b, _ := os.ReadFile(home(".config", "canvi", "url"))
+	return strings.TrimSpace(string(b))
+}
+
+func newClient() *client {
+	u := serverURL()
 	if u == "" {
 		die("no server: set CANVI_URL or write the address to ~/.config/canvi/url")
 	}
@@ -244,22 +256,52 @@ func main() {
 		}
 	case "skill":
 		name := "canvi" // how to use it; `canvi skill deploy` is how to set it up
-		if len(pos) > 0 && pos[0] == "deploy" {
+		switch {
+		case len(pos) > 0 && pos[0] == "deploy":
 			name = "canvi-deploy"
+		case len(pos) > 0 && pos[0] == "design":
+			name = "canvi-design" // how to design on a canvas, not how to publish one
+		case len(pos) > 0 && pos[0] != "canvi":
+			die("skill: unknown skill %q (canvi, deploy or design)", pos[0])
 		}
-		b, _ := assets.ReadFile("skills/" + name + "/SKILL.md")
+		b, err := assets.ReadFile("skills/" + name + "/SKILL.md")
+		if err != nil {
+			die("skill: no %s in this build", name)
+		}
 		os.Stdout.Write(b)
+	case "templates":
+		for _, t := range catalogForCLI().Templates {
+			fmt.Printf("%-12s %-7s %-10s %-22s %s\n", t.ID, t.Type, t.DefaultStyle, t.Name, t.Summary)
+		}
+	case "styles":
+		for _, s := range catalogForCLI().Styles {
+			fmt.Printf("%-12s %-18s bg %-8s fg %-8s accent %-8s %s\n", s.ID, s.Name, s.BG, s.FG, s.Accent, s.Summary)
+		}
+	case "brief":
+		newClient().brief(arg(0))
+	case "lint":
+		lintCommand(arg(0))
 	case "publish":
 		newClient().publish(arg(0), fl)
 	case "edit":
 		newClient().edit(arg(0), arg(1), fl)
 	case "new":
 		c := newClient()
+		typ := ""
+		if len(pos) > 0 {
+			typ = pos[0]
+		}
+		if typ == "" && first(fl, "template") == "" && first(fl, "style") == "" && first(fl, "brief") == "" {
+			die("new needs a type, or a --template to start from (see: canvi templates)")
+		}
 		var out struct {
 			Artifact     view
 			Instructions string
 		}
-		body, _ := json.Marshal(map[string]string{"title": first(fl, "title"), "type": arg(0), "folder": first(fl, "folder")})
+		body, _ := json.Marshal(map[string]string{
+			"title": first(fl, "title"), "type": typ, "folder": first(fl, "folder"),
+			"template": first(fl, "template"), "style": first(fl, "style"), "brief": first(fl, "brief"),
+		})
 		must(0, c.do("POST", "/api/a", bytes.NewReader(body), &out))
 		c.seen(out.Artifact.ID, out.Artifact.Head)
 		fmt.Printf("id: %s\nversion: %d\nurl: %s\n\n%s", out.Artifact.ID, out.Artifact.Head, out.Artifact.URL, out.Instructions)
@@ -568,6 +610,54 @@ func (c *client) get(id string, rest []string, fl map[string][]string) {
 		for p, f := range a.Files {
 			fmt.Printf("file: %s (%d bytes)\n", p, f.Size)
 		}
+	}
+}
+
+// ---- the catalogue and the brief
+
+// catalogForCLI is what a canvas can start from: the server's answer when there
+// is one, because that is the build an agent is publishing to, and this
+// binary's own catalogue when there is no server to ask.
+func catalogForCLI() Catalog {
+	if serverURL() != "" {
+		c := newClient() // and that also refuses an address that would be sent in the clear
+		var cat Catalog
+		err := c.do("GET", "/api/catalog", nil, &cat)
+		if err == nil {
+			return cat
+		}
+		var ae *apiErr
+		if errors.As(err, &ae) && ae.code == 404 {
+			die("server does not support templates/styles yet (update the server)")
+		}
+		die("%v", err)
+	}
+	return loadCatalog()
+}
+
+// brief prints the two files a design pass reads first: what the canvas must do
+// (BRIEF.md) and how the style is used (DESIGN.md). Either may be missing, and a
+// canvas that has neither is not a failure: it is a canvas still to be briefed.
+func (c *client) brief(id string) {
+	var a view
+	must(0, c.do("GET", "/api/a/"+id, nil, &a))
+	found := false
+	for _, p := range []string{"project/BRIEF.md", "project/DESIGN.md"} {
+		if _, has := a.Files[p]; !has {
+			continue
+		}
+		var b []byte
+		if err := c.do("GET", "/api/a/"+id+"/f/"+p+"?v="+strconv.Itoa(a.Head), nil, &b); err != nil {
+			die("%v", err)
+		}
+		if found {
+			fmt.Println()
+		}
+		fmt.Printf("--- %s\n\n%s\n", p, strings.TrimRight(string(b), "\n"))
+		found = true
+	}
+	if !found {
+		fmt.Printf("%s (v%d) has no brief yet: publish project/BRIEF.md, and project/DESIGN.md for the style\n", a.ID, a.Head)
 	}
 }
 

@@ -1,0 +1,8 @@
+{
+  "id": "deck",
+  "name": "Strategy Deck",
+  "type": "slides",
+  "summary": "Four slides from opening statement to metric proof and roadmap.",
+  "defaultStyle": "editorial",
+  "tags": ["slides", "presentation", "business"]
+}

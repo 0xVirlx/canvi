@@ -1,0 +1,10 @@
+{
+  "id": "saas-dark",
+  "name": "SaaS Dark",
+  "summary": "Deep navy dashboard surfaces, soft blue light, and dense tabular data.",
+  "bg": "#0b0f16",
+  "fg": "#e9eef7",
+  "surface": "#151c27",
+  "accent": "#5b8cff",
+  "fonts": "Inter"
+}

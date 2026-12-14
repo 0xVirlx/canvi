@@ -1,0 +1,8 @@
+{
+  "id": "landing",
+  "name": "Product Landing",
+  "type": "design",
+  "summary": "Hero, value proposition, feature grid, and pricing CTA.",
+  "defaultStyle": "swiss",
+  "tags": ["web", "marketing"]
+}

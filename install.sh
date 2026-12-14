@@ -5,9 +5,9 @@
 #   install.sh URL       this machine uses the canvas at URL (`server` prints it)
 #   install.sh           update, keeping the role and address this machine has
 #
-# It puts the command in ~/.local/bin, the two skills in every agent harness it
-# finds, and one rule in each harness's instructions so agents use Canvi as the
-# canvas. Where the T3 command is present it runs `canvi node` as a user
+# It puts the command in ~/.local/bin, the three skills in every agent harness
+# it finds, and one rule in each harness's instructions so agents use Canvi as
+# the canvas. Where the T3 command is present it runs `canvi node` as a user
 # service, which hands "Send to agent" comments to T3 threads; on the host it
 # runs `canvi serve` and puts it behind `tailscale serve`, for the tailnet only.
 #
@@ -53,9 +53,10 @@ echo "$URL" > ~/.config/canvi/url
 mkdir -p ~/.agents
 for d in ~/.agents ~/.claude ~/.codex ~/.pi/agent ~/.hermes ~/.factory; do
   [ -d "$d" ] || continue
-  mkdir -p "$d/skills/canvi" "$d/skills/canvi-deploy"
+  mkdir -p "$d/skills/canvi" "$d/skills/canvi-deploy" "$d/skills/canvi-design"
   $bin skill > "$d/skills/canvi/SKILL.md"
   $bin skill deploy > "$d/skills/canvi-deploy/SKILL.md"
+  $bin skill design > "$d/skills/canvi-design/SKILL.md"
 done
 
 # The rule, in the instructions each harness reads at the start of every

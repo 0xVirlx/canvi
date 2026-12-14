@@ -1,0 +1,12 @@
+:host {
+  --bg: #f4f4f4;
+  --fg: #0a0a0a;
+  --surface: #ffffff;
+  --muted: #4a4a4a;
+  --accent: #1a4cff;
+  --on-accent: #ffffff;
+  --border: #0a0a0a;
+  --radius: 0px;
+  --font-body: "Space Mono", ui-monospace, "Courier New", monospace;
+  --font-display: "Arial Black", "Helvetica Neue", Impact, sans-serif;
+}

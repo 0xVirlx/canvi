@@ -1,0 +1,97 @@
+<style>
+:host { background: var(--bg, #ffffff); color: var(--fg, #111111); font-family: var(--font-body, Inter, system-ui, sans-serif) }
+a { color: inherit }
+</style>
+<div style="height: 100%; box-sizing: border-box; display: flex; flex-direction: column; background: var(--bg, #ffffff); color: var(--fg, #111111)">
+
+  <header style="height: 76px; flex: none; display: flex; align-items: center; justify-content: space-between; padding: 0 64px; border-bottom: 1px solid var(--border, #e5e5e3)">
+    <div style="display: flex; align-items: center; gap: 44px">
+      <a href="Hero.html" style="font-family: var(--font-display, Inter); font-size: 19px; font-weight: 600; letter-spacing: -0.03em; text-decoration: none">Fathom</a>
+      <nav style="display: flex; gap: 28px; font-size: 14px; color: var(--muted, #666666)">
+        <span>Product</span><span style="color: var(--fg, #111111)">Pricing</span><span>Customers</span><span>Docs</span>
+      </nav>
+    </div>
+    <a href="Hero.html" style="font-size: 14px; color: var(--muted, #666666); text-decoration: none">&larr; Back to overview</a>
+  </header>
+
+  <main style="flex: 1; display: flex; flex-direction: column; padding: 52px 64px 40px; gap: 36px">
+
+    <section style="display: flex; justify-content: space-between; align-items: flex-end; gap: 48px">
+      <div style="display: flex; flex-direction: column; gap: 14px; max-width: 620px">
+        <p style="margin: 0; font-size: 11px; letter-spacing: 0.14em; text-transform: uppercase; color: var(--muted, #666666)">Pricing</p>
+        <h1 style="margin: 0; font-family: var(--font-display, Inter); font-size: 48px; line-height: 1.05; letter-spacing: -0.03em; font-weight: 600">Priced per seat. Cancelled in one click.</h1>
+      </div>
+      <p style="margin: 0; font-size: 15px; line-height: 1.6; color: var(--muted, #666666); max-width: 340px">Annual billing takes 20% off. Non-profits and classroom licences get the Studio plan at cost.</p>
+    </section>
+
+    <section style="display: grid; grid-template-columns: repeat(3, 1fr); gap: 24px">
+
+      <article style="display: flex; flex-direction: column; gap: 18px; padding: 28px; background: var(--surface, #f4f4f2); border-radius: var(--radius, 4px)">
+        <div style="display: flex; flex-direction: column; gap: 6px">
+          <h2 style="margin: 0; font-size: 15px; font-weight: 600">Studio</h2>
+          <p style="margin: 0; font-size: 13px; color: var(--muted, #666666)">One researcher, up to 50 calls a month.</p>
+        </div>
+        <div style="display: flex; align-items: baseline; gap: 6px">
+          <span style="font-family: var(--font-display, Inter); font-size: 40px; font-weight: 600; letter-spacing: -0.03em; font-variant-numeric: tabular-nums">$29</span>
+          <span style="font-size: 13px; color: var(--muted, #666666)">/seat/month</span>
+        </div>
+        <div style="height: 1px; background: var(--border, #e5e5e3)"></div>
+        <ul style="margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 10px; font-size: 14px; line-height: 1.45">
+          <li>50 transcribed calls / month</li>
+          <li>Unlimited tags and highlights</li>
+          <li>Shareable clips with timestamps</li>
+          <li>CSV and Notion export</li>
+        </ul>
+        <span style="margin-top: auto; text-align: center; border: 1px solid var(--border, #e5e5e3); padding: 12px; border-radius: var(--radius, 4px); font-size: 14px; font-weight: 600">Choose Studio</span>
+      </article>
+
+      <article style="display: flex; flex-direction: column; gap: 18px; padding: 28px; background: var(--surface, #f4f4f2); border-radius: var(--radius, 4px); border: 2px solid var(--fg, #111111)">
+        <div style="display: flex; justify-content: space-between; align-items: center">
+          <h2 style="margin: 0; font-size: 15px; font-weight: 600">Team</h2>
+          <span style="font-size: 10px; letter-spacing: 0.14em; text-transform: uppercase; color: var(--muted, #666666)">Most teams</span>
+        </div>
+        <p style="margin: 0; font-size: 13px; color: var(--muted, #666666)">Shared library, unlimited calls, Slack and Linear.</p>
+        <div style="display: flex; align-items: baseline; gap: 6px">
+          <span style="font-family: var(--font-display, Inter); font-size: 40px; font-weight: 600; letter-spacing: -0.03em; font-variant-numeric: tabular-nums">$59</span>
+          <span style="font-size: 13px; color: var(--muted, #666666)">/seat/month</span>
+        </div>
+        <div style="height: 1px; background: var(--border, #e5e5e3)"></div>
+        <ul style="margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 10px; font-size: 14px; line-height: 1.45">
+          <li>Unlimited calls and storage</li>
+          <li>Shared tag taxonomy and saved searches</li>
+          <li>Slack, Linear and Zapier answers</li>
+          <li>Granular permissions per project</li>
+          <li>Priority support, 4h first reply</li>
+        </ul>
+        <span style="margin-top: auto; text-align: center; background: var(--accent, #e11d48); color: var(--on-accent, #ffffff); padding: 12px; border-radius: var(--radius, 4px); font-size: 14px; font-weight: 600">Start free for 14 days</span>
+      </article>
+
+      <article style="display: flex; flex-direction: column; gap: 18px; padding: 28px; background: var(--surface, #f4f4f2); border-radius: var(--radius, 4px)">
+        <div style="display: flex; flex-direction: column; gap: 6px">
+          <h2 style="margin: 0; font-size: 15px; font-weight: 600">Scale</h2>
+          <p style="margin: 0; font-size: 13px; color: var(--muted, #666666)">SSO, data residency and a named engineer.</p>
+        </div>
+        <div style="display: flex; align-items: baseline; gap: 6px">
+          <span style="font-family: var(--font-display, Inter); font-size: 40px; font-weight: 600; letter-spacing: -0.03em">Talk</span>
+          <span style="font-size: 13px; color: var(--muted, #666666)">to sales</span>
+        </div>
+        <div style="height: 1px; background: var(--border, #e5e5e3)"></div>
+        <ul style="margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 10px; font-size: 14px; line-height: 1.45">
+          <li>SAML SSO and SCIM provisioning</li>
+          <li>EU or US data residency</li>
+          <li>Custom retention and audit log</li>
+          <li>Onboarding workshop for your team</li>
+        </ul>
+        <span style="margin-top: auto; text-align: center; border: 1px solid var(--border, #e5e5e3); padding: 12px; border-radius: var(--radius, 4px); font-size: 14px; font-weight: 600">Book a call</span>
+      </article>
+
+    </section>
+
+    <section style="display: flex; gap: 40px; padding-top: 24px; border-top: 1px solid var(--border, #e5e5e3); font-size: 13px; color: var(--muted, #666666); line-height: 1.6">
+      <p style="margin: 0; max-width: 340px"><b style="color: var(--fg, #111111); font-weight: 600">Every plan includes</b> encrypted recordings, 30-day version history and a one-click data export.</p>
+      <p style="margin: 0; max-width: 300px"><b style="color: var(--fg, #111111); font-weight: 600">Research credit</b> Academic teams pay $9 a seat. Email research@fathom.example.</p>
+      <p style="margin: 0; max-width: 300px"><b style="color: var(--fg, #111111); font-weight: 600">No lock-in</b> Monthly plans cancel immediately, annual plans prorated to the day.</p>
+    </section>
+
+  </main>
+</div>

@@ -1,0 +1,11 @@
+{
+  "title": "Product Dashboard",
+  "boards": {
+    "Overview.html": {"x": 0, "y": 0, "w": 1280, "h": 800, "title": "Overview", "frame": "browser"}
+  },
+  "order": ["Overview.html"],
+  "notes": {
+    "n1": {"x": 0, "y": -240, "text": "Revenue overview", "kind": "title1"},
+    "n2": {"x": 1320, "y": 0, "w": 240, "text": "One promoted card only: the number the page answers for.", "fill": "gray"}
+  }
+}

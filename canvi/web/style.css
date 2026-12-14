@@ -102,6 +102,9 @@ html, body, #app { height: 100%; height: 100dvh; }
 .dialog .row { margin-top: 12px; }
 .backup-link { display: block; width: 100%; height: 34px; padding: 0 10px; box-shadow: none; color: var(--muted); text-align: left; }
 .backup-link:hover { color: var(--text); background: rgba(255,255,255,.06); }
+/* The long way to something new, kept in the accent so it reads as the choice that asks more. */
+.from-template { height: 32px; color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+.from-template:hover:not(:disabled) { background: var(--accent); color: var(--on-accent); box-shadow: none; }
 .transport-dialog { width: min(560px, calc(100% - 32px)); max-height: min(760px, calc(100dvh - 48px)); overflow-y: auto; }
 .transport-dialog h4 { margin: 22px 0 9px; font-size: 14px; }
 .transport-dialog > p { color: var(--muted); line-height: 1.55; }
@@ -109,6 +112,39 @@ html, body, #app { height: 100%; height: 100dvh; }
 .command-row code { flex: 1; min-width: 0; overflow-wrap: anywhere; white-space: pre-wrap; font-size: 12px; }
 .command-row button { flex: none; height: 28px; padding: 0 8px; box-shadow: none; color: var(--muted); }
 .download-site { display: inline-flex; align-items: center; height: 34px; margin-top: 12px; padding: 0 12px; border-radius: 8px; color: var(--on-accent); text-decoration: none; }
+/* Starting from a template: the layouts, the styles one can be drawn in, and a brief.
+   The cards are buttons, so a template is chosen with the keyboard as well as a tap. */
+.tpl-dialog { display: flex; flex-direction: column; width: min(720px, calc(100% - 24px)); max-height: min(860px, calc(100dvh - 32px)); overflow: hidden; }
+/* The catalog scrolls; the choice of what to make, and the fields, do not move. */
+.tpl-body { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+.tpl-dialog .tpl-head { align-items: baseline; margin: 0 0 6px; }
+.tpl-head h3 { margin: 0; }
+.tpl-dialog h4 { margin: 18px 0 8px; color: var(--muted); font-size: 12px; font-weight: 600; letter-spacing: .02em; }
+.tpl-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 8px; }
+.tpl-card { display: flex; flex-direction: column; align-items: stretch; gap: 7px; height: auto; padding: 11px 12px; border-radius: 9px; background: var(--ground); color: var(--muted); text-align: left; white-space: normal; }
+.tpl-card:hover:not(:disabled) { background: var(--bg); }
+.tpl-card.on { background: var(--bg); box-shadow: inset 0 0 0 2px var(--accent); color: var(--text); }
+.tpl-top { display: flex; align-items: center; gap: 8px; }
+.tpl-top b { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); font-size: 13px; }
+.tpl-type { flex: none; padding: 1px 6px; border-radius: 999px; background: var(--surface); color: var(--muted); font-size: 10px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; }
+.tpl-card p { margin: 0; font-size: 12px; line-height: 1.45; }
+.tpl-tags { display: flex; flex-wrap: wrap; gap: 4px; }
+.tpl-tag { padding: 1px 6px; border-radius: 999px; background: var(--surface); font-size: 10px; }
+.tpl-swatch { display: flex; height: 6px; overflow: hidden; border-radius: 3px; box-shadow: inset 0 0 0 1px rgba(0, 0, 0, .35); }
+.tpl-swatch i { flex: 1; }
+.tpl-styles { display: flex; flex-wrap: wrap; gap: 6px; }
+.style-chip { display: flex; align-items: center; gap: 7px; height: 32px; padding: 0 11px; border-radius: 999px; background: var(--ground); color: var(--muted); font-size: 12px; }
+.style-chip:hover:not(:disabled) { background: var(--bg); color: var(--text); }
+.style-chip.on { background: var(--bg); box-shadow: inset 0 0 0 2px var(--accent); color: var(--text); }
+.style-chip i { width: 10px; height: 10px; border-radius: 50%; box-shadow: inset 0 0 0 1px rgba(0, 0, 0, .3); }
+.tpl-brief { margin-top: 18px; }
+.tpl-brief summary { color: var(--muted); font-size: 12px; cursor: pointer; }
+.tpl-brief summary:hover { color: var(--text); }
+.tpl-fields { display: flex; flex-direction: column; gap: 8px; margin-top: 9px; }
+.tpl-fields label { display: flex; flex-direction: column; gap: 5px; color: var(--muted); font-size: 11px; }
+.tpl-error { margin: 12px 0 0; color: var(--red); font-size: 12px; }
+.tpl-dialog .tpl-actions { margin-top: 14px; padding-top: 10px; border-top: 1px solid var(--line); }
+.tpl-actions .dim { font-size: 11px; }
 .rail-head { position: sticky; top: 0; z-index: 2; display: flex; align-items: start; gap: 8px; padding: 16px; border-bottom: 1px solid var(--line); background: var(--bg); }
 .rail-head > div { display: flex; flex: 1; min-width: 0; flex-direction: column; gap: 5px; }
 .rail-head b { font-size: 14px; }
@@ -132,6 +168,10 @@ html, body, #app { height: 100%; height: 100dvh; }
 .chat-compose .row { margin-top: 8px; }
 .chat-compose .dim { font-size: 10px; }
 .chat-compose button { flex: none; }
+/* Prompts worth having ready: they fill the field, and none of them is sent. */
+.chat-quick { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+.chat-quick button { height: 26px; padding: 0 9px; border-radius: 999px; color: var(--muted); font-size: 11px; }
+.chat-quick button:hover:not(:disabled) { color: var(--text); background: var(--surface); }
 .rail.chat { flex-direction: column; overflow-y: auto; }
 .rail.chat:not([hidden]) { display: flex; }
 .rail.chat[hidden] { display: none; }
@@ -189,6 +229,14 @@ html, body, #app { height: 100%; height: 100dvh; }
   /* A phone's dialogs wrap their rows rather than run off the side of the screen. */
   .dialog .row { flex-wrap: wrap; }
   .dialog .row input, .dialog .row select { min-width: 0; }
+  /* Starting from a template on a phone: the notch's height above, the home bar's
+     below, one card to a row, and a Create that never scrolls out of reach. */
+  .tpl-dialog { width: calc(100% - 16px); max-height: calc(100dvh - 16px); padding: calc(14px + env(safe-area-inset-top)) 14px calc(12px + env(safe-area-inset-bottom)) calc(14px + env(safe-area-inset-left)); }
+  .tpl-grid { grid-template-columns: minmax(0, 1fr); }
+  .tpl-card { padding: 12px; }
+  .tpl-dialog .tpl-actions { margin-top: 12px; }
+  .chat-quick button { height: 32px; min-height: 32px; padding: 0 12px; font-size: 12px; }
+  .from-template { min-height: 40px; }
 }
 
 /* The narrowest phones hold one page to a row. */

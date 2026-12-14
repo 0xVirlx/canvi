@@ -1,0 +1,13 @@
+{
+  "title": "Larder — mobile prototype",
+  "boards": {
+    "Home.html": {"x": 0, "y": 0, "w": 390, "h": 844, "title": "Home", "frame": "iphone"},
+    "Detail.html": {"x": 470, "y": 0, "w": 390, "h": 844, "title": "Recipe", "frame": "iphone"},
+    "Profile.html": {"x": 940, "y": 0, "w": 390, "h": 844, "title": "Profile", "frame": "iphone"}
+  },
+  "order": ["Home.html", "Detail.html", "Profile.html"],
+  "notes": {
+    "n1": {"x": 0, "y": -240, "text": "Larder — pantry to dinner", "kind": "title1"},
+    "n2": {"x": 1010, "y": 60, "w": 220, "text": "Tap a tab in Play: the three screens link both ways.", "fill": "green"}
+  }
+}

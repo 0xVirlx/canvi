@@ -1,0 +1,8 @@
+{
+  "id": "mobile-app",
+  "name": "Mobile App Prototype",
+  "type": "design",
+  "summary": "Three linked phone screens with a real tap-through flow: home, detail and profile.",
+  "defaultStyle": "organic",
+  "tags": ["mobile", "app", "prototype"]
+}

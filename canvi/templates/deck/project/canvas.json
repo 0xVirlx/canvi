@@ -1,0 +1,15 @@
+{
+  "title": "Q3 review — Palisade",
+  "boards": {
+    "01-Title.html": {"x": 0, "y": 0, "w": 1280, "h": 720, "title": "Title", "frame": "none"},
+    "02-Problem.html": {"x": 1360, "y": 0, "w": 1280, "h": 720, "title": "The problem", "frame": "none"},
+    "03-Metrics.html": {"x": 2720, "y": 0, "w": 1280, "h": 720, "title": "Metrics", "frame": "none"},
+    "04-Roadmap.html": {"x": 4080, "y": 0, "w": 1280, "h": 720, "title": "Roadmap", "frame": "none"}
+  },
+  "order": ["01-Title.html", "02-Problem.html", "03-Metrics.html", "04-Roadmap.html"],
+  "notes": {
+    "n1": {"x": 0, "y": -240, "text": "Q3 board review", "kind": "title1"},
+    "n2": {"x": 0, "y": 800, "w": 420, "text": "Speaker note: open with the number that did not move, then the one that did.", "fill": "yellow"},
+    "n3": {"x": 4080, "y": 800, "w": 420, "text": "No slide builds: the deck reads alone, in order, by email.", "fill": "gray"}
+  }
+}

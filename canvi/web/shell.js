@@ -192,13 +192,18 @@ async function drawSide(current) {
   const s = await api('GET', '/a?limit=8'), q = new URLSearchParams(current ? '' : location.search), at = k => q.get(k) || ''
   const types = Object.keys(s.kinds).filter(k => k !== 'page').sort().map(id => ({ id, title: id[0].toUpperCase() + id.slice(1) }))
   shelf = { types, folders: Object.keys(s.folders).sort((x, y) => x.localeCompare(y)) }
-  const name = $('input', { placeholder: 'Name', onkeydown: e => e.key === 'Enter' && name.nextSibling.querySelector('button')?.click() })
+  const name = $('input', { placeholder: 'Name', onkeydown: e => e.key === 'Enter' && name.parentNode.querySelector('.menu button')?.click() })
   const link = (href, on, text, count) => $('a', { href, className: on ? 'on' : '', onclick: nav }, $('span', { textContent: text }), count != null && $('span', { className: 'dim', textContent: count }))
   const scrolled = side.querySelector('.scroll')?.scrollTop || 0 // a redraw of the list must not jump back to the top
+  // A template is the long way round to something; the kinds stay above it in one
+  // tap, empty, which is what most hands want.
+  const newMenu = $('details', { className: 'pop' }, $('summary', { className: 'go', textContent: 'New' }),
+    $('div', { className: 'sheet' }, name,
+      $('button', { className: 'from-template', textContent: 'From template…', title: 'Choose a template, a style and a brief', onclick: () => ((newMenu.open = false), fromTemplate()) }),
+      $('div', { className: 'menu' }, types.map(t => $('button', { onclick: () => create(t, name.value) }, $('span', { textContent: t.title }), $('span', { className: 'dim', textContent: FOR[t.id] }))))))
   fill(side,
     $('div', { className: 'brand' }, $('a', { className: 'logo', href: '/', onclick: nav }, $('i'), 'Canvi'), toggle()),
-    $('details', { className: 'pop' }, $('summary', { className: 'go', textContent: 'New' }),
-      $('div', { className: 'sheet' }, name, $('div', { className: 'menu' }, types.map(t => $('button', { onclick: () => create(t, name.value) }, $('span', { textContent: t.title }), $('span', { className: 'dim', textContent: FOR[t.id] })))))),
+    newMenu,
     $('div', { className: 'scroll' },
       $('nav', { className: 'menu' }, link('/', !current && ![...q.keys()].length, 'All', Object.values(s.kinds).reduce((n, k) => n + k, 0)),
         [{ id: 'page', title: 'Pages' }, ...types].map(t => link('/?type=' + t.id, at('type') === t.id, t.title, s.kinds[t.id]))),
@@ -226,6 +231,111 @@ function filing(a, done, label) {
 // What a person starts by hand: each type opens in its own editor, empty.
 const FOR = { doc: 'Writing', sheet: 'Tables', slides: 'A deck', whiteboard: 'Sketching', design: 'Screens' }
 const create = async (t, title = '') => go('/a/' + (fresh = (await api('POST', '/a', { title: title.trim() || 'Untitled ' + t.title.toLowerCase(), type: t.id })).artifact.id))
+
+// Starting from a template: a layout, the style it is drawn in, and a brief it
+// should answer. The catalog is asked for once and kept for the next opening, and
+// a template's own style comes preselected while every installed style stays a
+// choice. Nothing here is guessed: an empty catalog says so.
+let catalog
+const loadCatalog = async () => {
+  catalog ||= await api('GET', '/catalog').then(c => ({
+    templates: (c.templates || []).filter(t => t?.id && t?.name),
+    styles: (c.styles || []).filter(s => s?.id && s?.name),
+  }))
+  return catalog
+}
+// The colours a style is built from, as a bar: what a card shows before it is chosen.
+const swatch = s => $('span', { className: 'tpl-swatch' }, ['bg', 'surface', 'accent'].map(k => $('i', { style: 'background: ' + (s[k] || 'transparent') })))
+
+function fromTemplate() {
+  // The dialog is modal: on a phone the drawer behind it would only be a scrim with nothing under it.
+  if (phone() && !shut) (shut = true), paint()
+  const dlg = $('dialog', { className: 'dialog tpl-dialog' }), body = $('div', { className: 'tpl-body' })
+  const error = $('p', { className: 'tpl-error', hidden: true }), make = $('button', { className: 'go', textContent: 'Create', disabled: true })
+  // The fields are built once: choosing a template or a style must never take
+  // away a word, or the caret, of what someone is writing in them.
+  const title = $('input', { 'aria-label': 'Title' })
+  const goal = $('input', { placeholder: 'What this should do', 'aria-label': 'Goal' })
+  const audience = $('input', { placeholder: 'Who it is for', 'aria-label': 'Audience' })
+  const notes = $('textarea', { rows: 2, placeholder: 'Content, constraints, what to leave out', 'aria-label': 'Notes' })
+  const cards = [], chips = []
+  let tpl, style
+  const chooseStyle = s => {
+    style = s
+    chips.forEach(el => el.classList.toggle('on', el.dataset.style === s.id))
+  }
+  const choose = t => {
+    tpl = t
+    title.placeholder = t.name
+    cards.forEach(el => el.classList.toggle('on', el.dataset.tpl === t.id))
+    const own = catalog.styles.find(s => s.id === t.defaultStyle) || catalog.styles[0]
+    if (own) chooseStyle(own)
+    make.disabled = !tpl
+  }
+  const draw = c => {
+    const card = t => {
+      const own = c.styles.find(s => s.id === t.defaultStyle)
+      const el = $('button', { className: 'tpl-card', type: 'button', 'data-tpl': t.id, onclick: () => choose(t) },
+        $('span', { className: 'tpl-top' }, $('b', { textContent: t.name }), t.type && $('span', { className: 'tpl-type', textContent: t.type })),
+        t.summary && $('p', { textContent: t.summary }),
+        t.tags?.length ? $('span', { className: 'tpl-tags' }, t.tags.slice(0, 4).map(g => $('span', { className: 'tpl-tag', textContent: g }))) : null,
+        own && swatch(own))
+      cards.push(el)
+      return el
+    }
+    const chip = s => {
+      const el = $('button', { className: 'style-chip', type: 'button', 'data-style': s.id, title: s.summary || s.name, onclick: () => chooseStyle(s) },
+        ['bg', 'surface', 'accent'].map(k => $('i', { style: 'background: ' + (s[k] || 'transparent') })),
+        $('span', { textContent: s.name }))
+      chips.push(el)
+      return el
+    }
+    fill(body,
+      $('h4', { textContent: 'Template' }),
+      $('div', { className: 'tpl-grid' }, c.templates.map(card)),
+      c.styles.length > 0 && [$('h4', { textContent: 'Style' }), $('div', { className: 'tpl-styles' }, c.styles.map(chip))],
+      $('h4', { textContent: 'Title' }),
+      title,
+      $('details', { className: 'tpl-brief' }, $('summary', { textContent: 'Brief · optional' }),
+        $('div', { className: 'tpl-fields' },
+          $('label', {}, 'Goal', goal),
+          $('label', {}, 'Audience', audience),
+          $('label', {}, 'Notes', notes))))
+    choose(c.templates[0])
+  }
+  // The brief goes only when it was written: an empty one is not a brief.
+  make.onclick = async () => {
+    if (!tpl || make.disabled) return
+    make.disabled = true
+    make.textContent = 'Creating…'
+    error.hidden = true
+    const brief = { goal: goal.value.trim(), audience: audience.value.trim(), notes: notes.value.trim() }
+    const want = {
+      title: title.value.trim() || tpl.name, type: tpl.type, template: tpl.id,
+      ...((brief.goal || brief.audience || brief.notes) && { brief }), ...(style && { style: style.id }),
+    }
+    try {
+      const res = await api('POST', '/a', want)
+      dlg.close()
+      go('/a/' + res.artifact.id)
+    } catch (e) {
+      error.textContent = 'Could not create this: ' + e.message
+      error.hidden = false
+      make.disabled = false
+      make.textContent = 'Create'
+    }
+  }
+  fill(dlg,
+    $('div', { className: 'row tpl-head' }, $('h3', { textContent: 'From a template' }), $('span', { className: 'grow' }),
+      $('button', { className: 'quiet icon', title: 'Close', 'aria-label': 'Close', textContent: '✕', onclick: () => dlg.close() })),
+    body, error,
+    $('div', { className: 'row tpl-actions' }, $('span', { className: 'dim grow', textContent: 'The style and the brief steer what the template becomes.' }), make))
+  dlg.addEventListener('close', () => dlg.remove())
+  document.body.append(dlg)
+  dlg.showModal()
+  loadCatalog().then(c => (c.templates.length ? draw(c) : fill(body, $('p', { className: 'dim', textContent: 'No templates are installed on this canvas yet.' }))),
+    e => fill(body, $('p', { className: 'dim', textContent: 'The catalog could not be read: ' + e.message })))
+}
 
 function nav(e) {
   e.preventDefault()
@@ -812,6 +922,39 @@ async function viewer(id) {
     })
     go.onclick = send
     box.onkeydown = e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); send() } }
+    // Two prompts worth having ready on a design or a deck. Both only fill the
+    // field: nothing is sent until a person presses Send, so a stray tap costs a
+    // sentence, never a prompt to the agent. What was already written stays, and
+    // the new prompt goes under it.
+    const fillIn = text => {
+      const had = box.value.trim()
+      box.value = had ? had.replace(/\s+$/, '') + '\n\n' + text : text
+      box.focus({ preventScroll: true })
+      try { box.setSelectionRange(box.value.length, box.value.length) } catch {}
+    }
+    const quick = (a.type === 'design' || a.type === 'slides') && $('div', { className: 'chat-quick' },
+      $('button', { textContent: 'Load brief', title: 'Put this artifact’s brief in the field, unsent', onclick: async e => {
+        const button = e.currentTarget
+        if (button.disabled) return
+        button.disabled = true
+        button.textContent = 'Reading…'
+        let text = ''
+        try {
+          const r = await fetch(`/api/a/${id}/f/project/BRIEF.md`) // no brief is not a failure: it is a question to ask
+          if (r.ok) text = (await r.text()).trim().slice(0, 4000)
+        } catch {}
+        if (button.isConnected) (button.disabled = false), (button.textContent = 'Load brief')
+        fillIn(text
+          ? `Here is this artifact’s brief, from project/BRIEF.md:\n\n${text}\n\nBuild the ${a.type} from it: the goal decides the structure, the audience decides the tone, and the notes are content to place, not decoration to add. Keep to the design system this artifact already carries, keep project/BRIEF.md true as the work reshapes it, and run \`canvi lint ${id}\` before you publish.`
+          : `This artifact has no project/BRIEF.md yet. Write one first: the goal, the audience, and two or three notes on content and constraints. Then build the ${a.type} from it inside the design system this artifact already carries, and run \`canvi lint ${id}\` before you publish.`)
+      } }),
+      $('button', { textContent: '3 directions', title: 'Ask for three visual directions, side by side on this canvas', onclick: () => fillIn(`Explore three genuinely different visual directions for this ${a.type}, laid out one after the other on this canvas so they can be compared side by side:
+
+1. What the brief asks for, taken literally
+2. The boldest reading of it
+3. The quietest, most reduced reading
+
+Start from the brief: \`canvi brief ${id}\` first, and stay inside the design system this artifact already carries. Run \`canvi lint ${id}\` and fix what it reports before you publish, then say which direction you would ship and why.`) }))
     const session = current?.data
     const state = { requested: `Waiting for ${session?.host || 'the machine'}`, delivered: `Connected to ${session?.host}`, failed: 'Delivery failed' }[session?.agent]
     reflow(rail, () => fill(rail,
@@ -832,7 +975,7 @@ async function viewer(id) {
         $('select', { className: 'machine-select', 'aria-label': 'Machine' }, machines.map(m => $('option', { value: m.host, textContent: m.host }))),
         !machines.length && $('p', { className: 'dim', textContent: 'No online machines. Run `canvi node --project DIR` on a machine with T3 to make it available.' }),
         $('p', { className: 'dim', textContent: 'This starts a dedicated T3 thread on the selected machine. Your prompt and its replies stay on this artifact.' })),
-      $('div', { className: 'chat-compose' }, box,
+      $('div', { className: 'chat-compose' }, quick, box,
         $('div', { className: 'row' }, $('span', { className: 'dim grow', textContent: 'Ctrl/⌘ + Enter to send' }), go))))
     // Chat reads from the top down: opened on a session, or when a reply arrives
     // and the reader was already at the newest message, it shows what is newest.

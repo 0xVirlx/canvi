@@ -1,0 +1,12 @@
+:host {
+  --bg: #ffffff;
+  --fg: #111111;
+  --surface: #f4f4f2;
+  --muted: #666666;
+  --accent: #e11d48;
+  --on-accent: #ffffff;
+  --border: #e5e5e3;
+  --radius: 4px;
+  --font-body: Inter, system-ui, -apple-system, sans-serif;
+  --font-display: Inter, "Helvetica Neue", Arial, sans-serif;
+}

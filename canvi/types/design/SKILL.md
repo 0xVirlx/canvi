@@ -20,6 +20,9 @@ styles in the panel, drag artboards, add notes. You change the same files with
 
 - `boards`: one entry per artboard file, keyed by file name. `x`, `y`, `w`, `h`
   are canvas pixels. Leave 80 px between artboards in a row and 120 between rows.
+  An optional `"frame"` shows the artboard inside a device: `"iphone"` for a
+  phone screen, `"browser"` for a web page, and `"none"` or no key at all for a
+  printed page or anything that should be shown as it is.
 - `order`: the same names, back to front.
 - `notes`: a sticky (`w`, `fill`: yellow, gray, blue, green or pink; `s`
   scales it, so 4 is four times the size, for a canvas of large artboards) or, with
@@ -56,6 +59,35 @@ Rules that matter:
 - Fonts: a Google Fonts `<link rel="stylesheet">` at the top of the fragment.
 - File names: letters, digits, `-`, `_`, ending `.html`, directly in `project/`.
 - Sizes: phone 390×844, desktop 1280×800.
+
+## Palette, rules and the brief
+
+Three files under `project/` belong to the canvas, not to one artboard. Write
+them once, keep them, and publish them with the artboards:
+
+- `project/tokens.css` — ten custom properties on `:host`: `--bg --fg --surface
+  --muted --accent --on-accent --border --radius --font-body --font-display`.
+  Artboards read them, always with a literal fallback (`var(--muted, #666666)`)
+  so an artboard still looks right on its own.
+- `project/DESIGN.md` — how the style is used: type, spacing, hierarchy,
+  surfaces, and what to avoid. Short, 25 to 45 lines, in sentences.
+- `project/BRIEF.md` — who the canvas is for, what it must achieve, what is out
+  of scope. `canvi brief ID` prints it.
+
+```
+canvi new design --title "Onboarding" --template mobile-app --style organic
+canvi templates                # the starting artboards and their links
+canvi styles                   # the palettes: swiss, editorial, saas-dark, industrial, organic, brutalist
+canvi lint .                   # frames, sizes, palette, contrast, links
+```
+
+`--template` copies a starting set of artboards and its `canvas.json`; `--style`
+writes `tokens.css` and `DESIGN.md`. Without either, the canvas is empty and the
+artboards use their own colours.
+
+All three files live under `project/`, so `publish --replace` deletes any of them
+you do not send, and every artboard falls back to its literal values. Publish
+without `--replace`, or send them in the same publish.
 
 ## Making and changing a canvas
 

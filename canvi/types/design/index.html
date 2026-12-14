@@ -47,6 +47,22 @@ body { display: grid; grid-template: auto 1fr / 1fr 260px; background: var(--gro
 #view.panning, #view.grab { user-select: none; -webkit-user-select: none; }
 #world { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
 .board { position: absolute; }
+/* Device frames: decoration drawn around an artboard, never around its content.
+   Nothing here touches the width or height of .surface, so #pick still frames
+   exactly what it framed, a drag moves what it moved, and the PNG/PDF export
+   (canvi.pictures captures .surface) is unchanged. The parts are absolutely
+   positioned with a negative z-index, which puts them behind the artboard and
+   outside its box: the bar of a browser and the bezel of a phone live in the
+   space above and beside it, never over the design. */
+.frame-browser::before, .frame-browser::after,
+.frame-iphone::before, .frame-iphone::after { content: ''; position: absolute; z-index: -1; pointer-events: none; }
+.frame-browser::before { left: -1px; right: -1px; top: -26px; height: 26px; border-radius: 8px 8px 0 0; background: #1d1f24; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .14); }
+.frame-browser::after { left: 12px; top: -18px; width: 8px; height: 8px; border-radius: 50%; background: #6b7078; box-shadow: 14px 0 0 #6b7078, 28px 0 0 #6b7078; }
+.frame-iphone::before { inset: -18px -12px; border-radius: 30px; background: #14161a; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .16), 0 18px 40px rgba(0, 0, 0, .45); }
+/* The speaker slot sits in the top bezel, so it never covers the design. */
+.frame-iphone::after { left: 50%; top: -11px; width: 62px; height: 6px; transform: translateX(-50%); border-radius: 3px; background: #3a3f47; }
+.board.frame-browser .label { bottom: calc(100% + 28px); }
+.board.frame-iphone .label { bottom: calc(100% + 22px); }
 .label { position: absolute; left: 0; bottom: 100%; padding: 0 0 5px; white-space: nowrap; color: var(--muted); font-size: 12px; cursor: move; user-select: none; }
 .surface { box-shadow: 0 0 0 1px var(--line), 0 12px 32px rgba(0, 0, 0, .5); cursor: default; }
 .note { position: absolute; cursor: move; white-space: pre-wrap; transform-origin: 0 0; }
@@ -66,8 +82,26 @@ body { display: grid; grid-template: auto 1fr / 1fr 260px; background: var(--gro
 .field select { width: 100%; min-width: 0; border-radius: 4px; box-shadow: inset 0 0 0 1px var(--line); }
 .field textarea { font: 12px ui-monospace, monospace; resize: vertical; }
 .row { display: flex; flex-wrap: wrap; gap: 6px; }
+.row.nowrap { flex-wrap: nowrap; align-items: center; gap: 6px; min-width: 0; }
+.row.nowrap > * { box-sizing: border-box; min-width: 0; }
+/* The tokens panel: a token is its name and the control its value asks for — a
+   swatch and a hex box for a colour, a slider and a number for a px/rem measure,
+   a text box for anything else. */
+.toks { display: flex; flex-direction: column; gap: 6px; }
+/* Both columns are fixed-or-shrinkable, so a long font stack or a spinner can
+   never push a control past the edge of the panel. */
+.field.tok { grid-template-columns: 92px minmax(0, 1fr); }
+.field.tok > .n, .tok.flat > .n { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font: 11px ui-monospace, monospace; }
+.tok.flat { display: grid; grid-template-columns: 92px minmax(0, 1fr); align-items: baseline; gap: 6px; }
+.tok.flat > .v { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 11px ui-monospace, monospace; }
+.row.nowrap input[type="color"] { flex: 0 0 30px; height: 26px; padding: 0; border: 0; border-radius: 4px; background: none; box-shadow: inset 0 0 0 1px var(--line); cursor: pointer; }
+.row.nowrap input[type="range"] { flex: 1 1 0; height: 22px; padding: 0; }
+.row.nowrap input[type="number"] { flex: 0 0 56px; padding: 4px 6px; text-align: right; }
+.row.nowrap input[type="text"], .row.nowrap .hex { flex: 1 1 0; width: 0; padding: 5px 6px; font: 12px ui-monospace, monospace; }
+#panel details > summary { padding: 3px 0; color: var(--muted); font-size: 12px; cursor: pointer; }
+#panel details > pre { margin: 6px 0 0; max-height: 40vh; overflow: auto; white-space: pre-wrap; word-break: break-word; color: var(--text); font: 11px ui-monospace, monospace; }
 body.readonly { grid-template-columns: 1fr 0; } body.readonly #panel { display: none; }
-body.readonly #add-board, body.readonly #add-note, body.readonly #m-add-board, body.readonly #m-add-note { display: none; }
+body.readonly #add-board, body.readonly #add-note, body.readonly #tokens, body.readonly #m-add-board, body.readonly #m-add-note, body.readonly #m-tokens { display: none; }
 body.readonly .surface { cursor: pointer; } body.readonly .label, body.readonly .note { cursor: default; }
 /* Labels stay 12px on screen at any zoom; each has a play button. */
 .label { max-width: 100%; font-size: calc(12px / var(--z, 1)); display: flex; align-items: center; gap: .4em; }
@@ -86,7 +120,10 @@ body.readonly .surface { cursor: pointer; } body.readonly .label, body.readonly 
 #p-title { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; font-weight: 600; text-align: center; }
 #p-count { flex: none; font-size: 12px; color: #9a9aa2; min-width: 3.5em; text-align: center; }
 #stage { position: relative; overflow: hidden; touch-action: pan-y; }
-#stage .frame { position: absolute; left: 50%; top: 50%; transform-origin: 50% 50%; box-shadow: 0 20px 60px rgba(0,0,0,.6); overflow: hidden; }
+/* The artboard is clipped by .frame (which holds the shadow root), while an
+   outer wrapper draws any device frame around it without being cut off. */
+#stage .pframe-wrap { position: absolute; left: 50%; top: 50%; transform-origin: 50% 50%; box-shadow: 0 20px 60px rgba(0,0,0,.6); }
+#stage .frame { position: absolute; inset: 0; overflow: hidden; }
 :fullscreen #phud { position: absolute; z-index: 1; top: 0; left: 0; right: 0; opacity: 0; transition: opacity .2s; } :fullscreen #phud:hover { opacity: 1; } :fullscreen #player { grid-template-rows: 1fr; }
 @media (max-width: 720px) {
   body { grid-template: auto 1fr auto / 1fr; }
@@ -94,7 +131,7 @@ body.readonly .surface { cursor: pointer; } body.readonly .label, body.readonly 
      rest is in the menu, so it fits a 360px screen without ever scrolling. */
   #bar { grid-column: 1; position: relative; overflow: visible; padding: 8px 10px; gap: 6px; }
   #bar button { min-height: 38px; }
-  #add-board, #add-note, #status, #out, #zoom, #in { display: none; }
+  #add-board, #add-note, #tokens, #status, #out, #zoom, #in { display: none; }
   #bar.multi #m-prev, #bar.multi #m-next, #m-more { display: inline-grid; place-items: center; width: 36px; padding: 0; font-size: 17px; }
   #bar.multi #m-pos { display: block; }
   #m-menu:not([hidden]) { display: flex; }
@@ -114,6 +151,7 @@ body.readonly .surface { cursor: pointer; } body.readonly .label, body.readonly 
   <button id="m-next" title="Next artboard" aria-label="Next artboard">›</button>
   <button id="add-board">Add artboard</button>
   <button id="add-note">Add note</button>
+  <button id="tokens">Tokens</button>
   <button id="play">Play</button>
   <span class="grow"></span>
   <span id="status">Loading…</span>
@@ -123,6 +161,7 @@ body.readonly .surface { cursor: pointer; } body.readonly .label, body.readonly 
   <div id="m-menu" hidden>
     <button id="m-add-board">Add artboard</button>
     <button id="m-add-note">Add note</button>
+    <button id="m-tokens">Tokens</button>
     <button id="m-out" class="keep" aria-label="Zoom out">Zoom −</button>
     <button id="m-in" class="keep" aria-label="Zoom in">Zoom +</button>
     <span id="m-status">Loading…</span>
