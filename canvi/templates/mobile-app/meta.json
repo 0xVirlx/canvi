@@ -3,6 +3,6 @@
   "name": "Mobile App Prototype",
   "type": "design",
   "summary": "Three linked phone screens with a real tap-through flow: home, detail and profile.",
-  "defaultStyle": "organic",
+  "defaultStyle": "canvi",
   "tags": ["mobile", "app", "prototype"]
 }

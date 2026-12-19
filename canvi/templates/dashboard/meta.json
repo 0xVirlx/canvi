@@ -3,6 +3,6 @@
   "name": "Product Dashboard",
   "type": "design",
   "summary": "Sidebar, KPI row, one trend chart and a dense accounts table.",
-  "defaultStyle": "saas-dark",
+  "defaultStyle": "canvi",
   "tags": ["web", "saas", "analytics"]
 }

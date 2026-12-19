@@ -1,0 +1,10 @@
+{
+  "id": "canvi",
+  "name": "Canvi",
+  "summary": "Warm near-black ground, bone ink, one grotesk, and no colour accent: the canvas' own look.",
+  "bg": "#161616",
+  "fg": "#eceae6",
+  "surface": "#1c1c1c",
+  "accent": "#f2efe9",
+  "fonts": "Hanken Grotesk"
+}

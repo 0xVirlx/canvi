@@ -229,8 +229,8 @@ A design canvas can start from a template and a style instead of a blank page:
 
 ```
 canvi templates                # landing, dashboard, mobile-app, deck, report, portfolio
-canvi styles                   # swiss, editorial, saas-dark, industrial, organic, brutalist
-canvi new design --title "Onboarding" --template mobile-app --style organic
+canvi styles                   # canvi: the canvas' own look, and the only style
+canvi new design --title "Onboarding" --template mobile-app --style canvi
 ```
 
 `--template` copies its artboards, its `canvas.json` and the links between them;

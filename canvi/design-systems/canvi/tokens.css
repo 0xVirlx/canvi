@@ -1,0 +1,12 @@
+:host {
+  --bg: #161616;
+  --fg: #eceae6;
+  --surface: #1c1c1c;
+  --muted: #aaa7a1;
+  --accent: #f2efe9;
+  --on-accent: #12120f;
+  --border: #353432;
+  --radius: 8px;
+  --font-body: "Hanken Grotesk", system-ui, sans-serif;
+  --font-display: "Hanken Grotesk", system-ui, sans-serif;
+}

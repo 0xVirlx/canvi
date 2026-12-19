@@ -112,8 +112,8 @@ func TestCatalogCarriesEveryStartingPoint(t *testing.T) {
 	if len(cat.Templates) != 6 {
 		t.Fatalf("the catalogue holds %d templates, want 6: %v", len(cat.Templates), cat.Templates)
 	}
-	if len(cat.Styles) != 6 {
-		t.Fatalf("the catalogue holds %d styles, want 6: %v", len(cat.Styles), cat.Styles)
+	if len(cat.Styles) != 1 {
+		t.Fatalf("the catalogue holds %d styles, want 1: %v", len(cat.Styles), cat.Styles)
 	}
 	wantTemplates := map[string]string{"dashboard": "design", "deck": "slides", "landing": "design", "mobile-app": "design", "portfolio": "design", "report": "design"}
 	for _, tm := range cat.Templates {
@@ -158,8 +158,8 @@ func TestCatalogRefusesNamesOutsideIt(t *testing.T) {
 			t.Errorf("findStyle(%q) found a style", id)
 		}
 	}
-	if _, has := findStyle("brutalist"); !has {
-		t.Error("findStyle(\"brutalist\") did not find the style it is named after")
+	if _, has := findStyle("canvi"); !has {
+		t.Error("findStyle(\"canvi\") did not find the style it is named after")
 	}
 	if _, has := findTemplate("mobile-app"); !has {
 		t.Error("findTemplate(\"mobile-app\") did not find the template it is named after")
@@ -273,9 +273,9 @@ func TestCreateFromTemplateInfersTheTypeAndItsFiles(t *testing.T) {
 		t.Errorf("the template's notes were lost: %d", len(cv.Notes))
 	}
 	// The template's default style is the one it is painted in.
-	want := string(mustAssets(t, "design-systems/organic/tokens.css"))
+	want := string(mustAssets(t, "design-systems/canvi/tokens.css"))
 	if got := blob(t, sv, files, "project/tokens.css"); got != want {
-		t.Errorf("project/tokens.css is not the organic palette")
+		t.Errorf("project/tokens.css is not the canvi palette")
 	}
 }
 
@@ -311,10 +311,10 @@ func TestCreateFromDeckInfersSlides(t *testing.T) {
 func TestCreateFromTemplateStyleAndBrief(t *testing.T) {
 	sv, h := catalogServer(t)
 	made := create(t, h, map[string]any{
-		"title": "Fathom", "template": "landing", "style": "brutalist", "brief": "Goal: launch",
+		"title": "Fathom", "template": "landing", "style": "canvi", "brief": "Goal: launch",
 	})
 	if made.code != http.StatusOK {
-		t.Fatalf("creating from landing, brutalist, with a brief answered %d", made.code)
+		t.Fatalf("creating from landing, canvi, with a brief answered %d", made.code)
 	}
 	a := made.out.Artifact
 	if a.Type != "design" {
@@ -334,11 +334,11 @@ func TestCreateFromTemplateStyleAndBrief(t *testing.T) {
 	if got, want := blob(t, sv, files, "project/BRIEF.md"), "Goal: launch"; strings.TrimSpace(got) != want {
 		t.Errorf("project/BRIEF.md says %q, want %q", got, want)
 	}
-	if got, want := blob(t, sv, files, "project/tokens.css"), string(mustAssets(t, "design-systems/brutalist/tokens.css")); got != want {
-		t.Error("project/tokens.css is not the brutalist palette")
+	if got, want := blob(t, sv, files, "project/tokens.css"), string(mustAssets(t, "design-systems/canvi/tokens.css")); got != want {
+		t.Error("project/tokens.css is not the canvi palette")
 	}
-	if got, want := blob(t, sv, files, "project/DESIGN.md"), string(mustAssets(t, "design-systems/brutalist/DESIGN.md")); got != want {
-		t.Error("project/DESIGN.md is not the brutalist rules")
+	if got, want := blob(t, sv, files, "project/DESIGN.md"), string(mustAssets(t, "design-systems/canvi/DESIGN.md")); got != want {
+		t.Error("project/DESIGN.md is not the canvi rules")
 	}
 	// The seeded canvas passes its own validator.
 	for _, is := range lintFiles(contents(t, sv, files), "design") {
@@ -394,9 +394,9 @@ func TestCreateRefusesWhatTheCatalogueDoesNotHave(t *testing.T) {
 		{"style traversal", map[string]any{"type": "design", "style": "../../design-systems/swiss"}},
 		{"hybrid traversal", map[string]any{"template": "landing/../deck"}},
 		{"template on a doc", map[string]any{"type": "doc", "template": "landing"}},
-		{"style on a doc", map[string]any{"type": "doc", "style": "swiss"}},
-		{"style on a sheet", map[string]any{"type": "sheet", "style": "swiss"}},
-		{"style on a whiteboard", map[string]any{"type": "whiteboard", "style": "swiss"}},
+		{"style on a doc", map[string]any{"type": "doc", "style": "canvi"}},
+		{"style on a sheet", map[string]any{"type": "sheet", "style": "canvi"}},
+		{"style on a whiteboard", map[string]any{"type": "whiteboard", "style": "canvi"}},
 		{"template on another type", map[string]any{"type": "slides", "template": "landing"}},
 		{"brief that is neither", map[string]any{"type": "design", "brief": 42}},
 	}
@@ -409,8 +409,8 @@ func TestCreateRefusesWhatTheCatalogueDoesNotHave(t *testing.T) {
 		}
 	}
 	// And the same names, the right way round, do work.
-	if code := create(t, h, map[string]any{"type": "design", "template": "landing", "style": "swiss"}).code; code != http.StatusOK {
-		t.Errorf("landing with swiss answered %d, want %d", code, http.StatusOK)
+	if code := create(t, h, map[string]any{"type": "design", "template": "landing", "style": "canvi"}).code; code != http.StatusOK {
+		t.Errorf("landing with canvi answered %d, want %d", code, http.StatusOK)
 	}
 }
 
@@ -426,8 +426,8 @@ func TestCatalogEndpoint(t *testing.T) {
 	if err := json.Unmarshal(out, &cat); err != nil {
 		t.Fatalf("the catalogue is not JSON: %v", err)
 	}
-	if len(cat.Templates) != 6 || len(cat.Styles) != 6 {
-		t.Fatalf("the endpoint answered %d templates and %d styles, want 6 and 6", len(cat.Templates), len(cat.Styles))
+	if len(cat.Templates) != 6 || len(cat.Styles) != 1 {
+		t.Fatalf("the endpoint answered %d templates and %d styles, want 6 and 1", len(cat.Templates), len(cat.Styles))
 	}
 	if cat.Templates[0].ID != "dashboard" {
 		t.Errorf("the first template is %q, want them in id order from dashboard", cat.Templates[0].ID)

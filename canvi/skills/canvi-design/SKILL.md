@@ -1,6 +1,6 @@
 ---
 name: canvi-design
-description: Designing on a Canvi design canvas with professional judgement. Use when asked to design, redesign or improve screens, a landing page, dashboard, mobile app, deck, report or portfolio; when a brief is open and needs visual directions before pixels; or when a canvas needs a style, tokens or a design pass. Covers templates, the six design systems, `canvi brief`, `canvi lint`, and the review that keeps work from looking machine-made. To publish or edit something that is not a design canvas, use the `canvi` skill.
+description: Designing on a Canvi design canvas with professional judgement. Use when asked to design, redesign or improve screens, a landing page, dashboard, mobile app, deck, report or portfolio; when a brief is open and needs visual directions before pixels; or when a canvas needs a style, tokens or a design pass. Covers templates, the one design system `canvi`, `canvi brief`, `canvi lint`, and the review that keeps work from looking machine-made. To publish or edit something that is not a design canvas, use the `canvi` skill.
 ---
 
 # Designing in Canvi
@@ -13,9 +13,9 @@ it by clicking, so leave them a structure worth keeping.
 ## Start from a canvas, not from a blank file
 
 ```
-canvi styles                                    # the six systems: id, name, summary, palette
+canvi styles                                    # the one system, canvi: id, name, summary, palette
 canvi templates                                 # the six starting points: id, type, style
-canvi new design --title "Onboarding" --template mobile-app --style organic
+canvi new design --title "Onboarding" --template mobile-app --style canvi
 ```
 
 That prints the id and creates `project/canvas.json`, the artboards, and three
@@ -53,9 +53,9 @@ When the style is undecided — a new canvas, "something modern", "you choose" �
 do not pick silently and do not deliver one screen. Deliver three directions on
 the same canvas, so the person compares instead of imagining:
 
-- Same three screens, same copy, same sizes, three visual languages. Reuse the
-  systems: `swiss`, `editorial`, `saas-dark`, `industrial`, `organic`,
-  `brutalist`, or a deliberate modification of one.
+- Same three screens, same copy, same sizes, three visual languages. There is
+  one style in the catalogue, `canvi`: the three directions are three deliberate
+  modifications of it (denser, quieter, louder), not three other styles.
 - One row per direction, 80 px between artboards, and a `title1` note above each
   row naming it by intent: "A — dense and technical", "B — quiet and editorial",
   "C — loud, one accent". Add one sticky per direction saying what it costs:

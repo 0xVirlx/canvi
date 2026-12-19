@@ -75,9 +75,9 @@ them once, keep them, and publish them with the artboards:
   of scope. `canvi brief ID` prints it.
 
 ```
-canvi new design --title "Onboarding" --template mobile-app --style organic
+canvi new design --title "Onboarding" --template mobile-app --style canvi
 canvi templates                # the starting artboards and their links
-canvi styles                   # the palettes: swiss, editorial, saas-dark, industrial, organic, brutalist
+canvi styles                   # the palette: canvi, the canvas' own look
 canvi lint .                   # frames, sizes, palette, contrast, links
 ```
 
